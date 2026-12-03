@@ -306,6 +306,53 @@
                     android:singleLine="true" />
             </LinearLayout>
 
+            <!-- UMC (Ultimate Magic Card) section -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:background="@color/surface"
+                android:elevation="2dp"
+                android:padding="16dp"
+                android:layout_marginBottom="12dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="UMC (Gen4 GTU) Settings"
+                    android:textColor="@color/textPrimary"
+                    android:textSize="16sp"
+                    android:textStyle="bold"
+                    android:paddingBottom="12dp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Backdoor Password (8 hex chars)"
+                    android:textColor="@color/textSecondary"
+                    android:textSize="12sp"
+                    android:paddingBottom="4dp" />
+                <EditText
+                    android:id="@+id/umcPasswordInput"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:background="@drawable/input_bg"
+                    android:padding="8dp"
+                    android:textSize="14sp"
+                    android:textColor="@color/textPrimary"
+                    android:hint="00000000"
+                    android:text="00000000"
+                    android:singleLine="true"
+                    android:layout_marginBottom="8dp" />
+
+                <CheckBox
+                    android:id="@+id/restoreModeCheck"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Restore mode (one-shot ticket)"
+                    android:textColor="@color/textPrimary" />
+            </LinearLayout>
+
             <!-- Info text -->
             <TextView
                 android:layout_width="match_parent"

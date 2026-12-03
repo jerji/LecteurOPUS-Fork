@@ -32,6 +32,8 @@ public class WriteCardActivity extends AppCompatActivity implements NfcAdapter.R
     private EditText ddvInput;
     private EditText dluInput;
     private EditText certInput;
+    private EditText umcPasswordInput;
+    private CheckBox restoreModeCheck;
 
     private boolean waitingForTag = false;
     private byte[][] pages = new byte[16][4];
@@ -54,6 +56,8 @@ public class WriteCardActivity extends AppCompatActivity implements NfcAdapter.R
         ddvInput = findViewById(R.id.ddvInput);
         dluInput = findViewById(R.id.dluInput);
         certInput = findViewById(R.id.certInput);
+        umcPasswordInput = findViewById(R.id.umcPasswordInput);
+        restoreModeCheck = findViewById(R.id.restoreModeCheck);
 
         Button writeBtn = findViewById(R.id.writeBtn);
         Button resetBtn = findViewById(R.id.resetBtn);
@@ -314,13 +318,23 @@ public class WriteCardActivity extends AppCompatActivity implements NfcAdapter.R
         if (nfcA != null) {
             try {
                 nfcA.connect();
-                // Probe with default key — CF<key>C6 = read config
-                byte[] resp = nfcA.transceive(hexStringToBytes("CF00000000C6"));
+                // Get password from input, default to 00000000
+                String pwd = umcPasswordInput.getText().toString().trim();
+                if (pwd.length() != 8) pwd = "00000000";
+                String pwdPREFIX = "CF" + pwd;
+
+                // Probe — CF<password>C6 = read config
+                byte[] resp = nfcA.transceive(hexStringToBytes(pwdPREFIX + "C6"));
                 if (resp != null && resp.length >= 2 && (resp[0] & 0xFF) == 0x90) {
                     // UMC detected! Configure for UL and unlock
-                    nfcA.transceive(hexStringToBytes("CF000000006A01")); // NTAG protocol
-                    nfcA.transceive(hexStringToBytes("CF000000006BFB")); // unlock all blocks
-                    nfcA.transceive(hexStringToBytes("A20300000000"));  // clear page 3
+                    nfcA.transceive(hexStringToBytes(pwdPREFIX + "6A01")); // NTAG protocol
+                    nfcA.transceive(hexStringToBytes(pwdPREFIX + "6BFB")); // unlock all blocks (251)
+                    nfcA.transceive(hexStringToBytes("A20300000000"));  // clear page 3 lock bytes
+
+                    // Restore mode (GTU shadow mode)
+                    if (restoreModeCheck.isChecked()) {
+                        nfcA.transceive(hexStringToBytes(pwdPREFIX + "3204")); // split mode (06A0-safe)
+                    }
                     runOnUiThread(() -> Toast.makeText(this, "UMC reset OK", Toast.LENGTH_SHORT).show());
                 }
                 nfcA.close();
