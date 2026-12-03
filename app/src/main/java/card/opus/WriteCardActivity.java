@@ -2,9 +2,9 @@ package card.opus;
 
 import android.app.AlertDialog;
 import android.nfc.NfcAdapter;
-import android.nfc.NfcA;
 import android.nfc.Tag;
 import android.nfc.tech.MifareUltralight;
+import android.nfc.tech.NfcA;
 import android.os.Bundle;
 import android.widget.Button;
 import android.widget.CheckBox;
