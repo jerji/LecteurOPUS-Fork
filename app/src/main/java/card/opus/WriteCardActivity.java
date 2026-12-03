@@ -36,6 +36,7 @@ public class WriteCardActivity extends AppCompatActivity implements NfcAdapter.R
     private CheckBox restoreModeCheck;
 
     private boolean waitingForTag = false;
+    private boolean reviewPending = false;
     private byte[][] pages = new byte[16][4];
 
     @Override
@@ -311,92 +312,160 @@ public class WriteCardActivity extends AppCompatActivity implements NfcAdapter.R
 
     @Override
     public void onTagDiscovered(Tag tag) {
-        if (!waitingForTag) return;
+        if (!waitingForTag || reviewPending) return;
 
-        // Try UMC backdoor detection and configuration
-        NfcA nfcA = NfcA.get(tag);
-        if (nfcA != null) {
-            try {
-                nfcA.connect();
-                // Get password from input, default to 00000000
-                String pwd = umcPasswordInput.getText().toString().trim();
-                if (pwd.length() != 8) pwd = "00000000";
-                String pwdPREFIX = "CF" + pwd;
-
-                // Probe — CF<password>C6 = read config
-                byte[] resp = nfcA.transceive(hexStringToBytes(pwdPREFIX + "C6"));
-                if (resp != null && resp.length >= 2 && (resp[0] & 0xFF) == 0x90) {
-                    // UMC detected! Configure for UL and unlock
-                    nfcA.transceive(hexStringToBytes(pwdPREFIX + "6A01")); // NTAG protocol
-                    nfcA.transceive(hexStringToBytes(pwdPREFIX + "6BFB")); // unlock all blocks (251)
-                    nfcA.transceive(hexStringToBytes("A20300000000"));  // clear page 3 lock bytes
-
-                    // Restore mode (GTU shadow mode)
-                    if (restoreModeCheck.isChecked()) {
-                        nfcA.transceive(hexStringToBytes(pwdPREFIX + "3204")); // split mode (06A0-safe)
-                    }
-                    runOnUiThread(() -> Toast.makeText(this, "UMC reset OK", Toast.LENGTH_SHORT).show());
-                }
-                nfcA.close();
-            } catch (Exception ignored) {
-                // Not a UMC, proceed normally
-            }
-        }
+        // Try UMC backdoor detection and configuration (unchanged).
+        configureUmc(tag);
 
         MifareUltralight mifare = MifareUltralight.get(tag);
         if (mifare == null) {
             runOnUiThread(() -> Toast.makeText(this, "Not a MIFARE Ultralight tag", Toast.LENGTH_SHORT).show());
+            cancelWrite();
             return;
         }
 
+        // G15.14: read/decode the card before touching it, then show a
+        // dry-run warning.  A failed read is reported but does not block a
+        // deliberate write.
+        byte[][] existing = null;
+        String readError = null;
         try {
             mifare.connect();
+            existing = readExistingPages(mifare);
+        } catch (Exception e) {
+            readError = e.getMessage() != null ? e.getMessage() : "I/O error";
+        } finally {
+            try { mifare.close(); } catch (Exception ignored) {}
+        }
 
-            byte[] p0to3 = mifare.readPages(0);
-            int lockByte0 = p0to3[10] & 0xFF;
-            boolean[] locked = new boolean[16];
-            locked[0] = true;
-            locked[1] = true;
-            locked[2] = true;
-            for (int b = 0; b < 8; b++) {
-                if ((lockByte0 >> b & 1) == 1) {
-                    int p = 3 + (b * 2);
-                    if (p < 16) locked[p] = true;
-                    if (p + 1 < 16) locked[p + 1] = true;
+        MifareWritePlan.Result plan = MifareWritePlan.analyze(existing, pages);
+        if (readError != null) {
+            plan.warnings.add(0, "existing card could not be read: " + readError);
+        }
+        final byte[][] existingPages = existing;
+        final MifareWritePlan.Result finalPlan = plan;
+        reviewPending = true;
+        runOnUiThread(() -> reviewWrite(tag, existingPages, finalPlan));
+    }
+
+    private void configureUmc(Tag tag) {
+        NfcA nfcA = NfcA.get(tag);
+        if (nfcA == null) return;
+        try {
+            nfcA.connect();
+            String pwd = umcPasswordInput.getText().toString().trim();
+            if (pwd.length() != 8) pwd = "00000000";
+            String pwdPREFIX = "CF" + pwd;
+
+            byte[] resp = nfcA.transceive(hexStringToBytes(pwdPREFIX + "C6"));
+            if (resp != null && resp.length >= 2 && (resp[0] & 0xFF) == 0x90) {
+                nfcA.transceive(hexStringToBytes(pwdPREFIX + "6A01"));
+                nfcA.transceive(hexStringToBytes(pwdPREFIX + "6BFB"));
+                nfcA.transceive(hexStringToBytes("A20300000000"));
+                if (restoreModeCheck.isChecked()) {
+                    nfcA.transceive(hexStringToBytes(pwdPREFIX + "3204"));
                 }
+                runOnUiThread(() -> Toast.makeText(this, "UMC reset OK", Toast.LENGTH_SHORT).show());
             }
+            nfcA.close();
+        } catch (Exception ignored) {
+            // Not a UMC, proceed normally.
+        }
+    }
+
+    /** Read pages 0-15; throws when the identity/ticket pages are unreadable. */
+    private static byte[][] readExistingPages(MifareUltralight mifare) throws Exception {
+        byte[][] out = new byte[16][4];
+        for (int page = 0; page < 16; page += 4) {
+            byte[] chunk = mifare.readPages(page);
+            if (chunk == null || chunk.length < 16) {
+                throw new Exception("short READ at page " + page);
+            }
+            for (int i = 0; i < 4; i++) {
+                out[page + i] = Arrays.copyOfRange(chunk, i * 4, i * 4 + 4);
+            }
+        }
+        return out;
+    }
+
+    private void reviewWrite(Tag tag, byte[][] existing, MifareWritePlan.Result plan) {
+        if (!plan.hasWarnings()) {
+            startWrite(tag, existing);
+            return;
+        }
+        reviewPending = true;
+        new AlertDialog.Builder(this)
+                .setTitle("Review write (decode-before-write)")
+                .setMessage(plan.summary())
+                .setPositiveButton("Write anyway", (d, w) -> startWrite(tag, existing))
+                .setNegativeButton("Cancel", (d, w) -> cancelWrite())
+                .setOnCancelListener(d -> cancelWrite())
+                .show();
+    }
+
+    private void startWrite(Tag tag, byte[][] existing) {
+        reviewPending = false;
+        new Thread(() -> performWrite(tag, existing)).start();
+    }
+
+    private void performWrite(Tag tag, byte[][] existing) {
+        MifareUltralight mifare = MifareUltralight.get(tag);
+        if (mifare == null) {
+            finishWrite("Not a MIFARE Ultralight tag");
+            return;
+        }
+        try {
+            mifare.connect();
+            byte[] p0to3 = mifare.readPages(0);
+            if (p0to3 == null || p0to3.length < 16) {
+                throw new Exception("short READ for lock bytes");
+            }
+            byte[] page2 = Arrays.copyOfRange(p0to3, 8, 12);
+            boolean[] locked = MifareWritePlan.lockedPages(page2);
 
             int written = 0;
             int skipped = 0;
             for (int i = 3; i < 16; i++) {
-                if (locked[i]) {
+                if (i < locked.length && locked[i]) {
                     skipped++;
+                    continue;
+                }
+                // Skip pages that are already byte-identical; this keeps the
+                // write minimal and never touches an unchanged page.
+                if (existing != null && i < existing.length
+                        && Arrays.equals(existing[i], pages[i])) {
                     continue;
                 }
                 mifare.writePage(i, pages[i]);
                 written++;
             }
-
             mifare.close();
 
-            final int w = written;
-            final int s = skipped;
-            runOnUiThread(() -> {
-                String msg = "Written " + w + " pages";
-                if (s > 0) msg += ", " + s + " locked skipped";
-                Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
-            });
-
+            String msg = "Written " + written + " pages";
+            if (skipped > 0) msg += ", " + skipped + " locked skipped";
+            finishWrite(msg);
         } catch (Exception e) {
-            final String err = e.getMessage();
-            runOnUiThread(() -> Toast.makeText(this,
-                    "Write failed: " + (err != null ? err : "unknown error"), Toast.LENGTH_LONG).show());
-        } finally {
-            waitingForTag = false;
-            try {
-                NfcAdapter adapter = NfcAdapter.getDefaultAdapter(this);
-                if (adapter != null) adapter.disableReaderMode(this);
-            } catch (Exception ignored) {}
+            String err = e.getMessage();
+            finishWrite("Write failed: " + (err != null ? err : "unknown error"));
         }
+    }
+
+    private void finishWrite(String message) {
+        waitingForTag = false;
+        reviewPending = false;
+        try {
+            NfcAdapter adapter = NfcAdapter.getDefaultAdapter(this);
+            if (adapter != null) adapter.disableReaderMode(this);
+        } catch (Exception ignored) {}
+        runOnUiThread(() -> Toast.makeText(this, message, Toast.LENGTH_LONG).show());
+    }
+
+    private void cancelWrite() {
+        waitingForTag = false;
+        reviewPending = false;
+        try {
+            NfcAdapter adapter = NfcAdapter.getDefaultAdapter(this);
+            if (adapter != null) adapter.disableReaderMode(this);
+        } catch (Exception ignored) {}
     }
 }

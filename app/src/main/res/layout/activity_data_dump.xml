@@ -9,25 +9,38 @@
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Card Data Dump"
+        android:text="Card Data"
         android:textSize="24sp"
         android:textStyle="bold"
-        android:paddingBottom="16dp" />
+        android:paddingBottom="12dp" />
 
     <ScrollView
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1">
 
-        <TextView
-            android:id="@+id/dumpContent"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:fontFamily="monospace"
-            android:textSize="11sp"
-            android:padding="8dp"
-            android:background="@color/dumpBackground"
-            android:textColor="@color/dumpText" />
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/cardSummary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@color/dumpBackground"
+                android:lineSpacingExtra="2dp"
+                android:padding="12dp"
+                android:textColor="@color/dumpText"
+                android:textSize="14sp" />
+
+            <LinearLayout
+                android:id="@+id/sectionList"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="vertical" />
+        </LinearLayout>
     </ScrollView>
 
     <LinearLayout
@@ -36,25 +49,22 @@
         android:orientation="vertical"
         android:paddingTop="8dp">
 
+        <Button
+            android:id="@+id/copyButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Copy report" />
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal">
 
             <Button
-                android:id="@+id/copyButton"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:layout_marginRight="4dp"
-                android:text="Copy Dump" />
-
-            <Button
                 android:id="@+id/copyJsonButton"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:layout_marginLeft="4dp"
                 android:layout_marginRight="4dp"
                 android:text="Copy JSON" />
 
@@ -72,7 +82,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="Write to Card" />
+            android:text="Write to Card (MIFARE)" />
     </LinearLayout>
 
 </LinearLayout>

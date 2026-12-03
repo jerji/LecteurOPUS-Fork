@@ -8,6 +8,7 @@ import android.os.Bundle;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import android.util.Log;
+import android.widget.Toast;
 
 public class MainActivity extends AppCompatActivity implements CardReader.AccountCallback{
 
@@ -20,6 +21,7 @@ public class MainActivity extends AppCompatActivity implements CardReader.Accoun
     public static int FLAG_OPUS =
             NfcAdapter.FLAG_READER_NFC_B;
     public CardReader mCardReader;
+    private long mLastEnumerationToastAt = 0L;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -97,6 +99,35 @@ public class MainActivity extends AppCompatActivity implements CardReader.Accoun
                         StartNewActivity(myCard);
                     }
                 }
+            }
+        });
+    }
+
+    @Override
+    public void onTagUnsupported(final String reason) {
+        runOnUiThread(new Runnable() {
+            public void run() {
+                Toast.makeText(MainActivity.this, reason, Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
+    /**
+     * Deep-enumeration progress is reported from the reader thread.  Toast
+     * updates are throttled so a 600-probe fallback does not flood the UI.
+     */
+    @Override
+    public void onEnumerationProgress(final String message) {
+        final long now = System.currentTimeMillis();
+        boolean important = message.contains("starting")
+                || message.contains("done")
+                || message.contains("aborted")
+                || message.contains("reconnecting");
+        if (!important && now - mLastEnumerationToastAt < 600L) return;
+        mLastEnumerationToastAt = now;
+        runOnUiThread(new Runnable() {
+            public void run() {
+                Toast.makeText(MainActivity.this, message, Toast.LENGTH_SHORT).show();
             }
         });
     }

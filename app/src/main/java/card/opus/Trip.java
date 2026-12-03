@@ -26,6 +26,9 @@ public class Trip implements Serializable {
     private String m_operatorName;
     private int m_logoId;
 
+    // Recovered OPUS event fields, kept for the ATLAS diagnostic view.
+    private AtlasTrip.Opus m_AtlasTrip;
+
     public Trip(byte[] page0, byte[] page1, byte[] page2, boolean subscription) throws IllegalArgumentException { // Constructor transit for Mifare
 
         if (page0 == null || page1 == null ||
@@ -36,11 +39,25 @@ public class Trip implements Serializable {
             int days = Utils.bytesToInt(page0, 6, 14);
             int mins0 = Utils.bytesToInt(page0, 20, 11);
             int mins1 = Utils.bytesToInt(page1, 0, 11);
-            if (mins0 != mins1){
-                m_Transfer = !subscription;
-            }
-            else {
+
+            // G15: page 11/15 bits 0-6 are the validation context:
+            //   0x10 = normal validation, 0x11 = correspondence/transfer,
+            //   0x00 = subscription validation.
+            // On all 37 non-empty slots of the 19 fixtures this agrees with
+            // the expected transfer flag (and, for non-subscription cards,
+            // with mins0 != mins1).  Prefer the explicit field and keep the
+            // old minute comparison as a fallback for unknown contexts.
+            int context = page2 != null ? Utils.bytesToInt(page2, 0, 7) : -1;
+            if (subscription) {
+                // The contract flag is authoritative: subscription cards must
+                // never be shown as transfers.
                 m_Transfer = false;
+            } else if (context == 0x10) {
+                m_Transfer = false;
+            } else if (context == 0x11) {
+                m_Transfer = true;
+            } else {
+                m_Transfer = mins0 != mins1;
             }
             m_DateTime = Utils.intToDateTime(days, mins1);
 
@@ -56,22 +73,64 @@ public class Trip implements Serializable {
     }
 
     public Trip(byte[] transitData) throws IllegalArgumentException { // Constructor transit for Opus
-        // Date and time
-        byte[] arrayTempo = Arrays.copyOfRange(transitData, 0, 2);
-        if (Arrays.equals(arrayTempo, Utils.HexStringToByteArray("0000"))){
+        AtlasTrip.Opus event = AtlasTrip.decodeOpus(transitData);
+        if (event.empty || (event.error != null && event.routeNumber == null
+                && event.dateDays == 0 && event.timeMinutes == 0)) {
             throw new IllegalArgumentException("Empty Trip");
         }
-        int days = Utils.bytesToInt(transitData, 0, 14);
-        int mins = Utils.bytesToInt(transitData, 14, 11);
-        m_DateTime = Utils.intToDateTime(days, mins);
+        m_AtlasTrip = event;
+        m_DateTime = Utils.intToDateTime(event.dateDays, event.timeMinutes);
+        m_busId = event.routeNumberValue();
+        m_operatorId = event.legacyOperatorId();
+        m_Transfer = event.isTransferCandidate();
+    }
 
-        int offset = 0;
-        if(Utils.bytesToInt(transitData, 44, 12) == 0xFF8){
-            offset = 8;
+    /** Recovered OPUS event fields (null for a Mifare trip). */
+    public AtlasTrip.Opus getAtlasTrip() {
+        return m_AtlasTrip;
+    }
+
+    public int getServiceProvider() {
+        return m_AtlasTrip == null || m_AtlasTrip.serviceProvider == null
+                ? 0 : m_AtlasTrip.serviceProvider;
+    }
+
+    public int getRouteNumber() {
+        return m_AtlasTrip == null ? m_busId : m_AtlasTrip.routeNumberValue();
+    }
+
+    public int getContractPointer() {
+        return m_AtlasTrip == null || m_AtlasTrip.contractPointer == null
+                ? -1 : m_AtlasTrip.contractPointer;
+    }
+
+    public int getEventCodeCandidate() {
+        return m_AtlasTrip == null || m_AtlasTrip.eventCodeCandidate() == null
+                ? -1 : m_AtlasTrip.eventCodeCandidate();
+    }
+
+    public int getValidationResultCandidate() {
+        return m_AtlasTrip == null || m_AtlasTrip.validationResultCandidate() == null
+                ? -1 : m_AtlasTrip.validationResultCandidate();
+    }
+
+    /** The OPUS event layout has no fare field; returns -1 when absent. */
+    public int getFareAmount() {
+        return m_AtlasTrip == null || m_AtlasTrip.fareAmountCandidate() == null
+                ? -1 : m_AtlasTrip.fareAmountCandidate();
+    }
+
+    public Calendar getFirstStampDateTime() {
+        if (m_AtlasTrip == null || m_AtlasTrip.firstStampDays == null
+                || m_AtlasTrip.firstStampMinutes == null) {
+            return null;
         }
+        return Utils.intToDateTime(m_AtlasTrip.firstStampDays,
+                m_AtlasTrip.firstStampMinutes);
+    }
 
-        m_busId  = Utils.bytesToInt(transitData, 92 + offset, 9);
-        m_operatorId = Utils.bytesToInt(transitData, 63 + offset, 8);
+    public String getRawHex() {
+        return m_AtlasTrip == null ? null : m_AtlasTrip.rawHex();
     }
 
     public Calendar getDateTime(){

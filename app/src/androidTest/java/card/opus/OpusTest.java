@@ -15,6 +15,7 @@ import org.junit.runner.RunWith;
 import org.xmlpull.v1.XmlPullParser;
 
 import java.io.InputStream;
+import java.util.Arrays;
 
 import static card.opus.Utils.DateToStringNumber;
 import static card.opus.Utils.HexStringToByteArray;
@@ -35,6 +36,55 @@ public class OpusTest extends TestCase {
     @Test
     public void testOneCard() throws Exception {
         testCardsInformation("opus-stm.xml");
+    }
+
+    /**
+     * The on-card path now reads beyond 16 pages for EV1/NTAG.  Extend a real
+     * classic dump to 45 pages and verify that the decoder still uses pages
+     * 0-15 and serializes the complete page array.
+     */
+    @Test
+    public void testMifareFullPageRead() throws Exception {
+        Context ctx = InstrumentationRegistry.getInstrumentation().getContext();
+        XmlPullParser parser = Xml.newPullParser();
+        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false);
+        InputStream input = ctx.getResources().getAssets().open("cards/mifare-10.xml");
+        parser.setInput(input, null);
+        parser.nextTag();
+
+        byte[][] pages = new byte[45][4];
+        for (int i = 0; i < pages.length; i++) Arrays.fill(pages[i], (byte) 0);
+        while (parser.next() != XmlPullParser.END_DOCUMENT) {
+            if (parser.getEventType() != XmlPullParser.START_TAG) continue;
+            if (parser.getName().equals("List")) {
+                int index = Integer.parseInt(parser.getAttributeValue(null, "index"));
+                pages[index] = HexStringToByteArray(parser.nextText());
+            }
+        }
+
+        Mifare full = new Mifare(pages);
+        Card card = full.getCard();
+        assertEquals(Card.CardType.OCCASIONNELLE, card.getType());
+        assertEquals(1, card.getTrip().size());
+        assertEquals("30/09/2016", DateToStringNumber(card.getTrip().get(0).getDateTime()));
+        assertEquals("11:05", TimeToString(card.getTrip().get(0).getDateTime()));
+        assertEquals(20, card.getContract().get(0).getOperatorId());
+        assertEquals(1, card.getContract().get(0).getNbTicket());
+        assertTrue(card.getRawSerialize().contains("index=\"44\""));
+
+        Mifare classic = new Mifare(Arrays.copyOf(pages, 16));
+        assertEquals(1, classic.getCard().getTrip().size());
+
+        // Legacy four-chunk input (pages 0-3, 4-7, 8-11, 12-15) must keep working.
+        byte[][] chunks = new byte[4][16];
+        for (int c = 0; c < 4; c++) {
+            for (int p = 0; p < 4; p++) {
+                System.arraycopy(pages[c * 4 + p], 0, chunks[c], p * 4, 4);
+            }
+        }
+        Mifare legacy = new Mifare(chunks);
+        assertEquals(1, legacy.getCard().getTrip().size());
+        assertEquals(20, legacy.getCard().getContract().get(0).getOperatorId());
     }
 
     @Theory

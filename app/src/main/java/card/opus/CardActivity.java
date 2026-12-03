@@ -201,20 +201,22 @@ public class CardActivity extends AppCompatActivity {
             }
         }
 
-        // ---- Data Dump Button (JSON actions are in the ⋮ menu) ----
+        // ---- Single merged card-data screen (summary + collapsible ATLAS report) ----
         LinearLayout buttonRow = new LinearLayout(this);
         buttonRow.setOrientation(LinearLayout.HORIZONTAL);
         buttonRow.setPadding(16, 16, 16, 16);
 
         Button dumpButton = new Button(this);
-        dumpButton.setText("Show All Data");
+        dumpButton.setText("Card Data");
         dumpButton.setOnClickListener(v -> {
             Intent dumpIntent = new Intent(this, DataDumpActivity.class);
             dumpIntent.putExtra("Card", m_Card);
             startActivity(dumpIntent);
         });
 
-        buttonRow.addView(dumpButton);
+        buttonRow.addView(dumpButton, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
 
         LinearLayout mainLayout = findViewById(R.id.layoutTransit);
         if (mainLayout != null && mainLayout.getParent() instanceof LinearLayout) {
