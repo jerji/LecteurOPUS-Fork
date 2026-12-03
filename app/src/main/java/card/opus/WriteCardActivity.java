@@ -2,6 +2,7 @@ package card.opus;
 
 import android.app.AlertDialog;
 import android.nfc.NfcAdapter;
+import android.nfc.NfcA;
 import android.nfc.Tag;
 import android.nfc.tech.MifareUltralight;
 import android.os.Bundle;
@@ -307,6 +308,26 @@ public class WriteCardActivity extends AppCompatActivity implements NfcAdapter.R
     @Override
     public void onTagDiscovered(Tag tag) {
         if (!waitingForTag) return;
+
+        // Try UMC backdoor detection and configuration
+        NfcA nfcA = NfcA.get(tag);
+        if (nfcA != null) {
+            try {
+                nfcA.connect();
+                // Probe with default key — CF<key>C6 = read config
+                byte[] resp = nfcA.transceive(hexStringToBytes("CF00000000C6"));
+                if (resp != null && resp.length >= 2 && (resp[0] & 0xFF) == 0x90) {
+                    // UMC detected! Configure for UL and unlock
+                    nfcA.transceive(hexStringToBytes("CF000000006A01")); // NTAG protocol
+                    nfcA.transceive(hexStringToBytes("CF000000006BFB")); // unlock all blocks
+                    nfcA.transceive(hexStringToBytes("A20300000000"));  // clear page 3
+                    runOnUiThread(() -> Toast.makeText(this, "UMC reset OK", Toast.LENGTH_SHORT).show());
+                }
+                nfcA.close();
+            } catch (Exception ignored) {
+                // Not a UMC, proceed normally
+            }
+        }
 
         MifareUltralight mifare = MifareUltralight.get(tag);
         if (mifare == null) {
