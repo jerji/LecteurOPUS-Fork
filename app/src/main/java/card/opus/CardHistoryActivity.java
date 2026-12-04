@@ -168,10 +168,12 @@ public class CardHistoryActivity extends AppCompatActivity {
         }
     }
 
-    private void openCardFromCard(Card card) {
+    private void openCardFromCard(Card card, long entryId) {
         Intent intent = new Intent(this, CardActivity.class);
         intent.putExtra("Card", card);
-        // No entry info for freshly scanned cards — title falls back to card data
+        // A freshly scanned card is already in the DB; keep its row id so the
+        // rename/duplicate/delete actions in CardActivity affect that row.
+        intent.putExtra("entryId", entryId);
         startActivity(intent);
     }
 
@@ -223,9 +225,9 @@ public class CardHistoryActivity extends AppCompatActivity {
             // Card scanned via MainActivity — save and open
             Card card = (Card) data.getSerializableExtra("Card");
             if (card != null) {
-                db.saveCard(card);
+                long entryId = db.saveCard(card);
                 refreshList();
-                openCardFromCard(card);
+                openCardFromCard(card, entryId);
             }
         } else if (requestCode == 1001 && resultCode == RESULT_OK && data != null) {
             try {

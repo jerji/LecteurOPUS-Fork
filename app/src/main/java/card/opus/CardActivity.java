@@ -629,6 +629,7 @@ public class CardActivity extends AppCompatActivity {
             String newName = input.getText().toString().trim();
             if (!newName.isEmpty()) {
                 setTitle(newName);
+                getIntent().putExtra("entryName", newName);
                 if (entryId >= 0) {
                     CardDatabase.getInstance(this).renameCard(entryId, newName);
                 }
