@@ -3,6 +3,7 @@ package card.opus;
 import org.junit.Test;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
@@ -113,6 +114,76 @@ public class AtlasEnumerationTest {
         AtlasEnumeration.Plan plan = AtlasEnumeration.planReads(fcp, 16);
         assertTrue(plan.isEmpty());
         assertTrue(plan.note.contains("DF"));
+    }
+
+    @Test
+    public void knownTicketEfDescriptor08IsReadAsRecord() {
+        String fci = "85170A04081D011F1010100002030200000000000000FFFFFF9000";
+        AtlasEnumeration.Fcp raw = AtlasEnumeration.parseFci(hex(fci));
+        assertEquals(AtlasEnumeration.FileType.DF, raw.type);
+        assertTrue(AtlasEnumeration.planReads(raw, 4).isEmpty());
+
+        AtlasEnumeration.Fcp fcp = AtlasEnumeration.parseFci(hex(fci), 0x202A);
+        assertEquals(AtlasEnumeration.FileType.FIXED_RECORD, fcp.type);
+        assertEquals(0x0A, fcp.sfi);
+        assertEquals(29, fcp.recordLength);
+        assertEquals(1, fcp.recordCount);
+        AtlasEnumeration.Plan plan = AtlasEnumeration.planReads(fcp, 4);
+        assertEquals(1, plan.ops.size());
+        assertEquals(AtlasEnumeration.ReadOp.Kind.RECORD, plan.ops.get(0).kind);
+        assertEquals(1, plan.ops.get(0).record);
+        assertEquals(0x0A, plan.ops.get(0).sfi);
+    }
+
+    @Test
+    public void knownTicketFidSetIsExact() {
+        for (int fid = 0x202A; fid <= 0x202F; fid++) {
+            assertTrue(AtlasEnumeration.isKnownTicketFid(fid));
+        }
+        assertFalse(AtlasEnumeration.isKnownTicketFid(0x2029));
+        assertFalse(AtlasEnumeration.isKnownTicketFid(0x2030));
+        assertFalse(AtlasEnumeration.isKnownTicketFid(0x2069));
+    }
+
+    @Test
+    public void realDfIsNotOverriddenByTicketFid() {
+        AtlasEnumeration.Fcp fcp = AtlasEnumeration.parseFci(hex(FCI_DF), 0x3F02);
+        assertEquals(AtlasEnumeration.FileType.DF, fcp.type);
+        assertTrue(AtlasEnumeration.planReads(fcp, 4).isEmpty());
+    }
+
+    @Test
+    public void deepScanKnownRecordsDecode() {
+        String icc = "00000000000000000000000000000000C1F42F9B296720000800710034";
+        assertTrue(AtlasEnumeration.decodeKnown(0x0002, 0x02,
+                Arrays.asList(hex(icc))).contains("C1F42F9B"));
+
+        assertTrue(AtlasEnumeration.decodeKnown(0x3F04, 0x04,
+                Arrays.asList(hex("334D54522E4943410000000000000000")))
+                .contains("3MTR.ICA"));
+        assertTrue(AtlasEnumeration.decodeKnown(0x2004, 0x04,
+                Arrays.asList(hex("315449432E4943410000000000000000")))
+                .contains("1TIC.ICA"));
+
+        String bcl = "4F04008B80F80802578BC0C001E07E0200948400000000000000000000";
+        assertTrue(AtlasEnumeration.decodeKnown(0x2030, 0x06,
+                Arrays.asList(hex(bcl))).contains("BestContractList"));
+    }
+
+    @Test
+    public void structuredFileJsonIncludesRecords() {
+        AtlasEnumeration.FileReport r =
+                new AtlasEnumeration.FileReport(0x202A, 0x0A, "FID");
+        r.type = AtlasEnumeration.FileType.FIXED_RECORD;
+        r.status = AtlasEnumeration.Status.FOUND;
+        r.statusWord = 0x9000;
+        r.role = "ticket EF 1";
+        r.addRecord(1, hex("0000010000000000000000FFFFFF000000000000000000000000000000"), 0x9000);
+        String json = AtlasEnumeration.filesJson(Arrays.asList(r));
+        assertTrue(json.contains("\"fid\":8234"));
+        assertTrue(json.contains("\"sfi\":10"));
+        assertTrue(json.contains("\"record\":1"));
+        assertTrue(json.contains("000001"));
     }
 
     @Test

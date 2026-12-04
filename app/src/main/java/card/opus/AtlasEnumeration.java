@@ -255,6 +255,18 @@ public final class AtlasEnumeration {
      * {@code 85} payload is accepted too.
      */
     public static Fcp parseFci(byte[] response) {
+        return parseFci(response, -1);
+    }
+
+    /**
+     * Parse a SELECT response with the FID known from the walk.
+     *
+     * <p>The Calypso ticket EFs {@code 0x202A-0x202F} report the DF
+     * descriptor {@code 0x08}, but the normal reader selects them and reads
+     * record 1.  When the walk knows the FID, treat those known ticket EFs as
+     * fixed-record EFs so the deep scan does not skip them.
+     */
+    public static Fcp parseFci(byte[] response, int knownFid) {
         byte[] data = dataOnly(response);
         if (data.length == 0) return EMPTY_FCP;
 
@@ -326,6 +338,21 @@ public final class AtlasEnumeration {
         byte[] ac = tags.get(0x86);
 
         FileType type = typeOfDescriptor(descriptor);
+        int effectiveFid = knownFid >= 0 ? knownFid : fid;
+        if (isKnownTicketFid(effectiveFid)
+                && (descriptor == 0x08 || type == FileType.DF)) {
+            // 0x202A-0x202F are ticket EFs whose Calypso FCI uses the DF
+            // descriptor 0x08.  The normal reader selects them and reads
+            // record 1; the deep scan must not skip them as directories.
+            type = FileType.FIXED_RECORD;
+            if (recordLength <= 0 && cal != null && cal.length >= 5 && cal[3] != 0) {
+                recordLength = cal[3] & 0xFF;
+            }
+            if (recordCount <= 0 && cal != null && cal.length >= 5 && cal[4] != 0) {
+                recordCount = cal[4] & 0xFF;
+            }
+            if (recordCount <= 0) recordCount = 1;
+        }
         // A 6F/61 FCI with a DF name but no FCP template is a DF even when the
         // profile omits the explicit 0x82 descriptor.
         if (type == FileType.UNKNOWN && fci && !fcpTemplate && aid != null && aid.length > 0) {
@@ -365,6 +392,11 @@ public final class AtlasEnumeration {
                     "descriptor 0x%02X has no recovered EF/DF type", descriptor));
         }
         return fcp;
+    }
+
+    /** Calypso ticket EFs 0x202A-0x202F; their FCI reports descriptor 0x08. */
+    public static boolean isKnownTicketFid(int fid) {
+        return fid >= 0x202A && fid <= 0x202F;
     }
 
     private static FileType typeOfDescriptor(int descriptor) {
@@ -802,6 +834,12 @@ public final class AtlasEnumeration {
      */
     public static String decodeKnown(int fid, int sfi, List<byte[]> records) {
         if (records == null || records.isEmpty()) return "raw only (no records)";
+        if (fid == 0x0002) {
+            return AtlasFiles.decodeIccSummary(records.get(0));
+        }
+        if (fid == 0x3F04 || fid == 0x2004) {
+            return AtlasFiles.decodeSecurityLabel(records.get(0));
+        }
         boolean environment = fid == 0x2001 || sfi == 0x07;
         boolean bcl = sfi == 0x1E;
         boolean events = fid == 0x2010 || sfi == 0x09;
@@ -825,6 +863,16 @@ public final class AtlasEnumeration {
             sb.append(" entries=").append(b.contracts.size());
             if (b.truncated) sb.append(" TRUNCATED");
             return sb.toString();
+        }
+        if (fid == 0x2030 || fid == 0x2040) {
+            byte[] rec = records.get(0);
+            if (rec.length > 0 && (rec[0] & 0xFF) == 0x4F) {
+                AtlasFiles.BestContractList b = AtlasFiles.decodeBestContractList(rec);
+                return "application data/BestContractList size=" + b.size
+                        + " entries=" + b.contracts.size();
+            }
+            return "application data: " + rec.length + " bytes, raw "
+                    + AtlasCatalog.hex(rec);
         }
         if (counters) {
             List<AtlasFiles.Counter> cs = AtlasFiles.decodeCounters(records.get(0));
@@ -872,6 +920,59 @@ public final class AtlasEnumeration {
     // ------------------------------------------------------------------
     // Summary helpers
     // ------------------------------------------------------------------
+
+    /** Structured JSON export of every captured file (G21.7). */
+    public static String filesJson(List<FileReport> reports) {
+        StringBuilder sb = new StringBuilder("[");
+        for (int i = 0; i < reports.size(); i++) {
+            FileReport r = reports.get(i);
+            if (i > 0) sb.append(',');
+            sb.append('{');
+            sb.append("\"fid\":").append(r.fid);
+            sb.append(",\"sfi\":").append(r.sfi);
+            sb.append(",\"source\":\"").append(jsonEscape(r.source)).append('"');
+            sb.append(",\"type\":\"").append(r.type.name()).append('"');
+            sb.append(",\"status\":\"").append(r.status.name()).append('"');
+            sb.append(",\"sw\":").append(r.statusWord);
+            sb.append(",\"role\":\"").append(jsonEscape(r.role)).append('"');
+            if (r.fci != null) {
+                sb.append(",\"fci\":\"").append(AtlasCatalog.hex(r.fci)).append('"');
+            }
+            sb.append(",\"recordCount\":").append(r.recordCount);
+            sb.append(",\"recordLength\":").append(r.recordLength);
+            sb.append(",\"fileSize\":").append(r.fileSize);
+            if (r.decodeSummary != null) {
+                sb.append(",\"decode\":\"").append(jsonEscape(r.decodeSummary)).append('"');
+            }
+            sb.append(",\"records\":[");
+            for (int j = 0; j < r.records.size(); j++) {
+                RecordEntry e = r.records.get(j);
+                if (j > 0) sb.append(',');
+                sb.append('{');
+                sb.append("\"record\":").append(e.record);
+                sb.append(",\"sw\":").append(e.statusWord);
+                sb.append(",\"hex\":\"").append(AtlasCatalog.hex(e.data)).append('"');
+                sb.append('}');
+            }
+            sb.append("],\"notes\":[");
+            for (int j = 0; j < r.notes.size(); j++) {
+                if (j > 0) sb.append(',');
+                sb.append('"').append(jsonEscape(r.notes.get(j))).append('"');
+            }
+            sb.append("]}");
+        }
+        sb.append(']');
+        return sb.toString();
+    }
+
+    private static String jsonEscape(String s) {
+        if (s == null) return "";
+        return s.replace("\\", "\\\\")
+                .replace("\"", "\\\"")
+                .replace("\n", "\\n")
+                .replace("\r", "\\r")
+                .replace("\t", "\\t");
+    }
 
     public static String summary(List<FileReport> reports, int probes,
                                  boolean aborted, String abortReason) {

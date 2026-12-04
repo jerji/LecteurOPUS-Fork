@@ -1066,7 +1066,7 @@ public class CardReader implements NfcAdapter.ReaderCallback {
                 return rep;
             }
 
-            AtlasEnumeration.Fcp fcp = AtlasEnumeration.parseFci(response);
+            AtlasEnumeration.Fcp fcp = AtlasEnumeration.parseFci(response, fid);
             rep.setFcp(fcp);
             rep.role = AtlasEnumeration.roleFor(fid, rep.sfi);
             if (fcp.isDf()) {
@@ -1426,6 +1426,8 @@ public class CardReader implements NfcAdapter.ReaderCallback {
                     report.getBytes(StandardCharsets.UTF_8));
             card.addExtraData("_enum_probes",
                     Integer.toString(probes).getBytes(StandardCharsets.UTF_8));
+            card.addExtraData("_enum_files",
+                    AtlasEnumeration.filesJson(reports).getBytes(StandardCharsets.UTF_8));
 
             StringBuilder found = new StringBuilder();
             for (AtlasEnumeration.FileReport rep : reports) {

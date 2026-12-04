@@ -282,6 +282,7 @@ public class CardDatabase extends SQLiteOpenHelper {
             case "_read_rule_read":
             case "_enum_summary":
             case "_enum_report":
+            case "_enum_files":
             case "_enum_mode":
             case "_enum_discovery":
             case "_enum_probes":

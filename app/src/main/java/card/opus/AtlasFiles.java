@@ -1,6 +1,7 @@
 package card.opus;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -546,6 +547,46 @@ public final class AtlasFiles {
 
     public static Record decodeIdFile(byte[] data) {
         return decodeFields(data, ID_FILE_SPECS);
+    }
+
+    /**
+     * Summary of the 29-byte ICC/ID record (the deep scan exposes the same
+     * record as FID 0x0002).  Bytes 16-19 are the 32-bit card ID; the rest is
+     * kept as raw tail because the full ICC layout is not recovered.
+     */
+    public static String decodeIccSummary(byte[] data) {
+        if (data == null || data.length < 20) {
+            return "ICC/ID: short record";
+        }
+        int cardId = Utils.bytesToInt(data, 128, 32) & 0xFFFFFFFF;
+        StringBuilder sb = new StringBuilder("ICC/ID");
+        sb.append(" cardId=").append(String.format(Locale.US, "%08X", cardId));
+        if (data.length > 20) {
+            int end = Math.min(data.length, 29);
+            sb.append(" tail=").append(AtlasCatalog.hex(
+                    Arrays.copyOfRange(data, 20, end)));
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Printable label carried by the 16-byte key/security EFs 0x3F04/0x2004
+     * ("3MTR.ICA" / "1TIC.ICA").  Non-printable tails are dropped.
+     */
+    public static String decodeSecurityLabel(byte[] data) {
+        if (data == null || data.length == 0) return "key/security: empty";
+        StringBuilder sb = new StringBuilder();
+        for (byte b : data) {
+            int c = b & 0xFF;
+            if (c == 0) break;
+            if (c < 0x20 || c > 0x7E) {
+                return "key/security: raw " + AtlasCatalog.hex(data);
+            }
+            sb.append((char) c);
+        }
+        return sb.length() == 0
+                ? "key/security: empty"
+                : "key/security label: " + sb;
     }
 
     // ------------------------------------------------------------------

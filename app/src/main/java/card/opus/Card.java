@@ -396,8 +396,8 @@ public class Card implements Serializable {
                 "_sv_get", "_sv_get_sw", "_sv_get_mode", "_sv_get_raw",
                 "_card_tech", "_tech", "_tag_description", "_read_rule_read",
                 "_environment", "_bcl", "_enum_summary", "_enum_report",
-                "_enum_mode", "_enum_discovery", "_enum_probes", "_found_files",
-                "_version", "_page3_ticket_bitmap"};
+                "_enum_files", "_enum_mode", "_enum_discovery", "_enum_probes",
+                "_found_files", "_version", "_page3_ticket_bitmap"};
         for (String key : atlasKeys) {
             byte[] value = m_ExtraData.get(key);
             if (value == null) continue;
@@ -408,6 +408,7 @@ public class Card implements Serializable {
                     || "_card_tech".equals(key) || "_tech".equals(key)
                     || "_tag_description".equals(key) || "_read_rule_read".equals(key)
                     || "_enum_summary".equals(key) || "_enum_report".equals(key)
+                    || "_enum_files".equals(key)
                     || "_enum_mode".equals(key) || "_enum_discovery".equals(key)
                     || "_enum_probes".equals(key) || "_found_files".equals(key)
                     || "_page3_ticket_bitmap".equals(key);

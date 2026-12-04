@@ -158,21 +158,25 @@ public class Contract implements Serializable {
         return m_ProductNumber14 >= 0 ? m_ProductNumber14 : productCode;
     }
 
+    private int productTripCount() {
+        return productTripCountForTitle(getProductName());
+    }
+
     /**
-     * Total trips encoded by the product title, or -1 when the title does not
+     * Total trips encoded by a product title, or -1 when the title does not
      * name a trip count.  MIFARE page 3 is an OTP bitmap: when it is all zero
      * no ticket has been consumed, so the remaining count is the product's
      * total (e.g. "ZoneA 2trips*" -> 2).  Time-based titles return 0.
      */
-    private int productTripCount() {
-        String name = getProductName();
+    static int productTripCountForTitle(String name) {
         if (name == null) return -1;
         String n = name.toLowerCase(Locale.US);
-        if (n.contains("unlimit") || n.contains("day pass")
-                || n.contains("monthly") || n.contains("month")) {
+        if (n.contains("unlimit") || n.contains(" day") || n.contains("days")
+                || n.contains("month")) {
             return 0;
         }
-        Matcher m = Pattern.compile("(\\d+)\\s*(?:trips?|passages?|billets?|free)")
+        Matcher m = Pattern.compile(
+                "(\\d+)\\s*(?:trips?|passages?|billets?|free|tickets?|tick)")
                 .matcher(n);
         if (m.find()) {
             try {
