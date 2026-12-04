@@ -176,7 +176,7 @@ public class Contract implements Serializable {
             return 0;
         }
         Matcher m = Pattern.compile(
-                "(\\d+)\\s*(?:trips?|passages?|billets?|free|tickets?|tick)")
+                "(\\d+)[\\s-]*(?:trips?|passages?|billets?|free|tickets?|tick)")
                 .matcher(n);
         if (m.find()) {
             try {

@@ -16,6 +16,7 @@ public class ProductTripCountTest {
         assertEquals(2, Contract.productTripCountForTitle("STM-2 trips-OC"));
         assertEquals(10, Contract.productTripCountForTitle("10 trips, All modes A"));
         assertEquals(1, Contract.productTripCountForTitle("regular ticket"));
+        assertEquals(1, Contract.productTripCountForTitle("STL-1-TRIP-REG"));
     }
 
     @Test
