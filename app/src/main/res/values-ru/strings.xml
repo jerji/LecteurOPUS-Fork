@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">OPUS</string>
+    <string name="app_name">OpusDecoder</string>
     <string name="card_occa">КАРТА OCCASIONAL</string>
     <string name="card_opus">КАРТА OPUS</string>
     <string name="expiration">Истекает:</string>

@@ -1,11 +1,11 @@
 apply plugin: 'com.android.application'
 
 android {
-    namespace 'card.opus'
+    namespace 'ang3l.opus.decoder'
     compileSdk 36
 
     defaultConfig {
-        applicationId "card.opus"
+        applicationId "ang3l.opus.decoder"
         minSdk 21
         // Google Play requires API 36+. Edge-to-edge (enforced from API 35) is
         // handled by Utils.applySystemBarInsets() in each activity.
@@ -28,7 +28,7 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix ".debug"
-            manifestPlaceholders = [appLabel: "LecteurOPUS (debug)"]
+            manifestPlaceholders = [appLabel: "OpusDecoder (debug)"]
             signingConfig signingConfigs.ci
         }
         release {

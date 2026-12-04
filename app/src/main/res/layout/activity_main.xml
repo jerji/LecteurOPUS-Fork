@@ -7,7 +7,7 @@
     android:paddingLeft="@dimen/activity_horizontal_margin"
     android:paddingRight="@dimen/activity_horizontal_margin"
     android:paddingTop="@dimen/activity_vertical_margin"
-    tools:context="card.opus.MainActivity">
+    tools:context="ang3l.opus.decoder.MainActivity">
 
     <LinearLayout
         android:orientation="vertical"

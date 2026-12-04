@@ -1,8 +1,8 @@
-# LecteurOPUS Fork
+# OpusDecoder
 
 Android app to read Montreal-area transit cards — **OPUS** (MIFARE Desfire / Calypso) and **temp tickets** (MIFARE Ultralight).
 
-Fork of [etiennedub/LecteurOPUS](https://github.com/etiennedub/LecteurOPUS) with extended capabilities.
+Fork of [etiennedub/OpusDecoder](https://github.com/etiennedub/OpusDecoder) with extended capabilities.
 
 ## Features
 
@@ -16,11 +16,11 @@ Fork of [etiennedub/LecteurOPUS](https://github.com/etiennedub/LecteurOPUS) with
 
 ## Installation
 
-Download the latest APK from **[Releases](https://github.com/jerji/LecteurOPUS-Fork/releases)**.
+Download the latest APK from **[Releases](https://github.com/jerji/OpusDecoder/releases)**.
 
 For automatic updates, add the repo to [Obtainium](https://obtainium.imranr.dev/):
 
-[<img src="https://img.shields.io/badge/Obtainium-Get%20app%20updates-blue?style=for-the-badge&logo=obtainium" height="40">](https://apps.obtainium.imranr.dev/redirect.html?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Fgithub.com%2Fjerji%2FLecteurOPUS-Fork)
+[<img src="https://img.shields.io/badge/Obtainium-Get%20app%20updates-blue?style=for-the-badge&logo=obtainium" height="40">](https://apps.obtainium.imranr.dev/redirect.html?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Fgithub.com%2Fjerji%2FOpusDecoder)
 
 ## Usage
 

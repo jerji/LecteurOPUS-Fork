@@ -9,7 +9,7 @@
       uses the page-5 operator id. Resolution is (operator, code) first,
       then the global entry.
 
-      Source: work/release/device-product-table/server-config.json
+      Source: projects/lecteur-opus/product-table/server-config.json
       Catalog id=309 confVersion=2056;
       2249 distinct contractCodes.
 

@@ -36,7 +36,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          apk_name="LecteurOPUS-${{ github.ref_name }}.apk"
+          apk_name="OpusDecoder-${{ github.ref_name }}.apk"
           cp app/build/outputs/apk/release/app-release.apk "$apk_name"
           if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then
             echo "Release exists, uploading APK"
