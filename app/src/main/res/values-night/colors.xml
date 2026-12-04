@@ -21,6 +21,7 @@
     <color name="cardExportButton">#5C6BC0</color>
     <color name="cardHintText">#757575</color>
     <color name="cardDivider">#333333</color>
+    <color name="cardSelected">#1E3A5F</color>
 
     <!-- Data dump -->
     <color name="dumpBackground">#1A1A1A</color>

@@ -3,7 +3,7 @@
     android:layout_width="match_parent"
     android:layout_height="80dp"
     android:orientation="horizontal"
-    android:background="@color/surface"
+    android:background="@drawable/item_card_background"
     android:layout_marginTop="4dp"
     android:layout_marginBottom="4dp"
     android:elevation="1dp"

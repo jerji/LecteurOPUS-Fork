@@ -17,16 +17,22 @@ import java.util.Map;
 
 public class CardDatabase extends SQLiteOpenHelper {
     private static final String DB_NAME = "card_history.db";
-    private static final int DB_VERSION = 5;
+    private static final int DB_VERSION = 6;
 
     /** Exposed so the launcher can re-decode after a schema change. */
     public static final int SCHEMA_VERSION = DB_VERSION;
+
+    private static final String TABLE_FOLDERS = "folders";
 
     /** Sort orders for {@link #queryCards}. */
     public static final int SORT_RECENT = 0;
     public static final int SORT_OLDEST = 1;
     public static final int SORT_NAME = 2;
     public static final int SORT_SCANS = 3;
+
+    /** Folder filters for {@link #queryCards}. */
+    public static final int FOLDER_ALL = -2;
+    public static final int FOLDER_UNFILED = 0;
 
     private static final String TABLE = "scanned_cards";
     private static final String COL_ID = "id";
@@ -40,6 +46,7 @@ public class CardDatabase extends SQLiteOpenHelper {
     private static final String COL_UID = "uid";
     private static final String COL_OPERATOR = "operator_id";
     private static final String COL_EXTRA = "extra_data";
+    private static final String COL_FOLDER_ID = "folder_id";
 
     private static CardDatabase instance;
 
@@ -67,13 +74,24 @@ public class CardDatabase extends SQLiteOpenHelper {
                 COL_RAW_XML + " TEXT," +
                 COL_UID + " TEXT," +
                 COL_OPERATOR + " INTEGER DEFAULT 0," +
-                COL_EXTRA + " BLOB)");
+                COL_EXTRA + " BLOB," +
+                COL_FOLDER_ID + " INTEGER DEFAULT NULL)");
+        createFolderTable(db);
         createIndexes(db);
+    }
+
+    private static void createFolderTable(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS " + TABLE_FOLDERS + " (" +
+                "id INTEGER PRIMARY KEY AUTOINCREMENT," +
+                "name TEXT NOT NULL," +
+                "sort_order INTEGER DEFAULT 0," +
+                "created_at INTEGER NOT NULL)");
     }
 
     private static void createIndexes(SQLiteDatabase db) {
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_scanned_uid ON " + TABLE + "(" + COL_UID + ")");
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_scanned_time ON " + TABLE + "(" + COL_SCAN_TIME + ")");
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_scanned_folder ON " + TABLE + "(" + COL_FOLDER_ID + ")");
     }
 
     @Override
@@ -97,6 +115,12 @@ public class CardDatabase extends SQLiteOpenHelper {
         // Version 5 stores a product summary separate from the card name.
         if (oldVersion < 5) {
             db.execSQL("ALTER TABLE " + TABLE + " ADD COLUMN " + COL_PRODUCT_SUMMARY + " TEXT");
+        }
+        // Version 6 adds folders and a per-card folder assignment.
+        if (oldVersion < 6) {
+            createFolderTable(db);
+            db.execSQL("ALTER TABLE " + TABLE + " ADD COLUMN " + COL_FOLDER_ID +
+                    " INTEGER DEFAULT NULL");
         }
         createIndexes(db);
     }
@@ -239,41 +263,55 @@ public class CardDatabase extends SQLiteOpenHelper {
      * @param groupByUid when true, returns the latest scan of each serial plus
      *                   its scan count; scans with no serial stay separate
      */
-    public List<CardEntry> queryCards(String search, int sort, boolean groupByUid) {
+    public List<CardEntry> queryCards(String search, int sort, boolean groupByUid, long folderFilter) {
         String term = search == null ? "" : search.trim();
         boolean hasTerm = !term.isEmpty();
         String like = "%" + term + "%";
 
         String inner;
         if (groupByUid) {
-            inner = "SELECT s.*,"
+            inner = "SELECT s.*, f.name AS folder_name,"
                     + " (SELECT COUNT(*) FROM " + TABLE + " x WHERE x." + COL_UID + " = s." + COL_UID + ") AS scan_count,"
                     + " s." + COL_SCAN_TIME + " AS last_seen"
-                    + " FROM " + TABLE + " s"
+                    + " FROM " + TABLE + " s LEFT JOIN " + TABLE_FOLDERS + " f ON f.id = s." + COL_FOLDER_ID
                     + " WHERE s." + COL_UID + " IS NOT NULL AND s." + COL_UID + " <> ''"
                     + "   AND s." + COL_ID + " = (SELECT x." + COL_ID + " FROM " + TABLE + " x"
                     + "        WHERE x." + COL_UID + " = s." + COL_UID
                     + "        ORDER BY x." + COL_SCAN_TIME + " DESC, x." + COL_ID + " DESC LIMIT 1)"
                     + " UNION ALL "
-                    + " SELECT s.*, 1 AS scan_count, s." + COL_SCAN_TIME + " AS last_seen"
-                    + " FROM " + TABLE + " s"
+                    + " SELECT s.*, f.name AS folder_name, 1 AS scan_count, s." + COL_SCAN_TIME + " AS last_seen"
+                    + " FROM " + TABLE + " s LEFT JOIN " + TABLE_FOLDERS + " f ON f.id = s." + COL_FOLDER_ID
                     + " WHERE s." + COL_UID + " IS NULL OR s." + COL_UID + " = ''";
         } else {
-            inner = "SELECT *, 1 AS scan_count, " + COL_SCAN_TIME + " AS last_seen FROM " + TABLE;
+            inner = "SELECT s.*, f.name AS folder_name, 1 AS scan_count, s." + COL_SCAN_TIME + " AS last_seen"
+                    + " FROM " + TABLE + " s LEFT JOIN " + TABLE_FOLDERS + " f ON f.id = s." + COL_FOLDER_ID;
         }
 
         StringBuilder sql = new StringBuilder("SELECT * FROM (").append(inner).append(")");
         List<String> args = new ArrayList<>();
+        List<String> clauses = new ArrayList<>();
         if (hasTerm) {
-            sql.append(" WHERE (")
-                    .append(COL_PRODUCT_NAME).append(" LIKE ? COLLATE NOCASE")
-                    .append(" OR ").append(COL_PRODUCT_SUMMARY).append(" LIKE ? COLLATE NOCASE")
-                    .append(" OR ").append(COL_LABEL).append(" LIKE ? COLLATE NOCASE")
-                    .append(" OR ").append(COL_UID).append(" LIKE ? COLLATE NOCASE")
-                    .append(" OR ").append(COL_CARD_TYPE).append(" LIKE ? COLLATE NOCASE")
-                    .append(" OR printf('%04X', ").append(COL_PRODUCT_CODE)
-                    .append(") LIKE ? COLLATE NOCASE)");
-            for (int i = 0; i < 6; i++) args.add(like);
+            clauses.add("(" + COL_PRODUCT_NAME + " LIKE ? COLLATE NOCASE"
+                    + " OR " + COL_PRODUCT_SUMMARY + " LIKE ? COLLATE NOCASE"
+                    + " OR " + COL_LABEL + " LIKE ? COLLATE NOCASE"
+                    + " OR " + COL_UID + " LIKE ? COLLATE NOCASE"
+                    + " OR " + COL_CARD_TYPE + " LIKE ? COLLATE NOCASE"
+                    + " OR folder_name LIKE ? COLLATE NOCASE"
+                    + " OR printf('%04X', " + COL_PRODUCT_CODE + ") LIKE ? COLLATE NOCASE)");
+            for (int i = 0; i < 7; i++) args.add(like);
+        }
+        if (folderFilter == FOLDER_UNFILED) {
+            clauses.add(COL_FOLDER_ID + " IS NULL");
+        } else if (folderFilter > 0) {
+            clauses.add(COL_FOLDER_ID + " = ?");
+            args.add(String.valueOf(folderFilter));
+        }
+        if (!clauses.isEmpty()) {
+            sql.append(" WHERE ");
+            for (int i = 0; i < clauses.size(); i++) {
+                if (i > 0) sql.append(" AND ");
+                sql.append(clauses.get(i));
+            }
         }
         sql.append(" ORDER BY ").append(orderBy(sort));
 
@@ -303,8 +341,9 @@ public class CardDatabase extends SQLiteOpenHelper {
         List<CardEntry> cards = new ArrayList<>();
         if (uid == null || uid.isEmpty()) return cards;
         Cursor c = getReadableDatabase().rawQuery(
-                "SELECT *, 1 AS scan_count, " + COL_SCAN_TIME + " AS last_seen FROM " + TABLE +
-                        " WHERE " + COL_UID + "=? ORDER BY " + COL_SCAN_TIME + " DESC",
+                "SELECT s.*, f.name AS folder_name, 1 AS scan_count, s." + COL_SCAN_TIME + " AS last_seen" +
+                        " FROM " + TABLE + " s LEFT JOIN " + TABLE_FOLDERS + " f ON f.id = s." + COL_FOLDER_ID +
+                        " WHERE s." + COL_UID + "=? ORDER BY s." + COL_SCAN_TIME + " DESC",
                 new String[]{uid});
         while (c.moveToNext()) cards.add(readEntry(c));
         c.close();
@@ -323,6 +362,11 @@ public class CardDatabase extends SQLiteOpenHelper {
         entry.rawXml = c.getString(c.getColumnIndexOrThrow(COL_RAW_XML));
         entry.uid = c.getString(c.getColumnIndexOrThrow(COL_UID));
         entry.operatorId = c.getInt(c.getColumnIndexOrThrow(COL_OPERATOR));
+        int folderIdIdx = c.getColumnIndex(COL_FOLDER_ID);
+        entry.folderId = (folderIdIdx >= 0 && !c.isNull(folderIdIdx))
+                ? c.getLong(folderIdIdx) : 0;
+        int folderNameIdx = c.getColumnIndex("folder_name");
+        entry.folderName = folderNameIdx >= 0 ? c.getString(folderNameIdx) : null;
         entry.extraData = CardExtrasCodec.decode(
                 c.getBlob(c.getColumnIndexOrThrow(COL_EXTRA)));
         int scanCount = c.getColumnIndex("scan_count");
@@ -380,14 +424,16 @@ public class CardDatabase extends SQLiteOpenHelper {
         String uid = c.getString(c.getColumnIndexOrThrow(COL_UID));
         int op = c.getInt(c.getColumnIndexOrThrow(COL_OPERATOR));
         byte[] extras = c.getBlob(c.getColumnIndexOrThrow(COL_EXTRA));
+        int folderIdx = c.getColumnIndexOrThrow(COL_FOLDER_ID);
+        long folderId = c.isNull(folderIdx) ? 0 : c.getLong(folderIdx);
         c.close();
 
         SQLiteStatement stmt = db.compileStatement(
                 "INSERT INTO " + TABLE + " (" +
                 COL_SCAN_TIME + "," + COL_CARD_TYPE + "," + COL_PRODUCT_CODE + "," +
                 COL_PRODUCT_NAME + "," + COL_PRODUCT_SUMMARY + "," + COL_LABEL + "," +
-                COL_RAW_XML + "," + COL_UID + "," + COL_OPERATOR + "," + COL_EXTRA +
-                ") VALUES (?,?,?,?,?,?,?,?,?,?)");
+                COL_RAW_XML + "," + COL_UID + "," + COL_OPERATOR + "," + COL_EXTRA + "," +
+                COL_FOLDER_ID + ") VALUES (?,?,?,?,?,?,?,?,?,?,?)");
         stmt.bindLong(1, System.currentTimeMillis());
         stmt.bindString(2, type);
         stmt.bindLong(3, code);
@@ -399,6 +445,7 @@ public class CardDatabase extends SQLiteOpenHelper {
         stmt.bindString(8, uid);
         stmt.bindLong(9, op);
         stmt.bindBlob(10, extras == null ? new byte[0] : extras);
+        if (folderId == 0) stmt.bindNull(11); else stmt.bindLong(11, folderId);
         long newId = stmt.executeInsert();
         stmt.close();
         return newId;
@@ -407,6 +454,106 @@ public class CardDatabase extends SQLiteOpenHelper {
     public void deleteCard(long id) {
         SQLiteDatabase db = getWritableDatabase();
         db.execSQL("DELETE FROM " + TABLE + " WHERE " + COL_ID + "=?", new String[]{String.valueOf(id)});
+    }
+
+    // ------------------------------------------------------------------
+    // Folders
+    // ------------------------------------------------------------------
+
+    public static final class Folder {
+        public final long id;
+        public final String name;
+
+        public Folder(long id, String name) {
+            this.id = id;
+            this.name = name;
+        }
+
+        @Override
+        public String toString() {
+            return name;
+        }
+    }
+
+    public List<Folder> getFolders() {
+        List<Folder> folders = new ArrayList<>();
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT id, name FROM " + TABLE_FOLDERS +
+                        " ORDER BY name COLLATE NOCASE ASC", null);
+        while (c.moveToNext()) {
+            folders.add(new Folder(c.getLong(0), c.getString(1)));
+        }
+        c.close();
+        return folders;
+    }
+
+    public long createFolder(String name) {
+        android.content.ContentValues values = new android.content.ContentValues();
+        values.put("name", name);
+        values.put("created_at", System.currentTimeMillis());
+        return getWritableDatabase().insert(TABLE_FOLDERS, null, values);
+    }
+
+    public void renameFolder(long id, String name) {
+        android.content.ContentValues values = new android.content.ContentValues();
+        values.put("name", name);
+        getWritableDatabase().update(TABLE_FOLDERS, values, "id=?",
+                new String[]{String.valueOf(id)});
+    }
+
+    /** Deletes a folder and moves its cards back to unfiled. */
+    public void deleteFolder(long id) {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            db.execSQL("UPDATE " + TABLE + " SET " + COL_FOLDER_ID + "=NULL WHERE " +
+                    COL_FOLDER_ID + "=?", new Object[]{id});
+            db.execSQL("DELETE FROM " + TABLE_FOLDERS + " WHERE id=?", new Object[]{id});
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    /** Moves cards to a folder (0 = unfiled); a serial moves as one card. */
+    public void moveCards(List<CardEntry> entries, long folderId) {
+        SQLiteDatabase db = getWritableDatabase();
+        Object target = folderId == FOLDER_UNFILED ? null : folderId;
+        db.beginTransaction();
+        try {
+            for (CardEntry entry : entries) {
+                if (entry.uid != null && !entry.uid.isEmpty()) {
+                    db.execSQL("UPDATE " + TABLE + " SET " + COL_FOLDER_ID + "=? WHERE " +
+                            COL_UID + "=?", new Object[]{target, entry.uid});
+                } else {
+                    db.execSQL("UPDATE " + TABLE + " SET " + COL_FOLDER_ID + "=? WHERE " +
+                            COL_ID + "=?", new Object[]{target, entry.id});
+                }
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    /** Deletes cards; a serial deletes every scan of that physical card. */
+    public void deleteCards(List<CardEntry> entries) {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            for (CardEntry entry : entries) {
+                if (entry.uid != null && !entry.uid.isEmpty()) {
+                    db.execSQL("DELETE FROM " + TABLE + " WHERE " + COL_UID + "=?",
+                            new Object[]{entry.uid});
+                } else {
+                    db.execSQL("DELETE FROM " + TABLE + " WHERE " + COL_ID + "=?",
+                            new Object[]{entry.id});
+                }
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
     }
 
     public long importFromJson(String json) {
@@ -761,6 +908,8 @@ public class CardDatabase extends SQLiteOpenHelper {
         public String rawXml;
         public String uid;
         public int operatorId;
+        public long folderId;
+        public String folderName;
         public int scanCount = 1;
         public Map<String, byte[]> extraData = new HashMap<>();
 

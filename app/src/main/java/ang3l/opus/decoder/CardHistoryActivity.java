@@ -18,15 +18,21 @@ import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.util.Log;
+import android.view.ActionMode;
+import android.view.Menu;
+import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.AbsListView;
 import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
 import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.ListView;
 import android.widget.PopupMenu;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -38,6 +44,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.lang.ref.WeakReference;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -58,8 +65,13 @@ public class CardHistoryActivity extends AppCompatActivity {
     private EditText searchInput;
     private Button sortButton;
     private Button groupButton;
+    private Button foldersButton;
+    private Spinner folderSpinner;
+    private boolean updatingFolderSpinner;
+    private final List<Long> folderFilterIds = new ArrayList<>();
     private int sortMode = CardDatabase.SORT_RECENT;
     private boolean groupByUid = false;
+    private long folderFilter = CardDatabase.FOLDER_ALL;
     private final android.os.Handler searchHandler =
             new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable searchRunnable = this::refreshList;
@@ -68,6 +80,11 @@ public class CardHistoryActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_card_history);
+        if (savedInstanceState != null) {
+            sortMode = savedInstanceState.getInt("sortMode", CardDatabase.SORT_RECENT);
+            groupByUid = savedInstanceState.getBoolean("groupByUid", false);
+            folderFilter = savedInstanceState.getLong("folderFilter", CardDatabase.FOLDER_ALL);
+        }
         saveJsonLauncher = registerForActivityResult(
                 new androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json"),
                 uri -> writePendingExport(uri));
@@ -107,13 +124,35 @@ public class CardHistoryActivity extends AppCompatActivity {
                 searchHandler.postDelayed(searchRunnable, 250);
             }
         });
+        if (savedInstanceState != null) {
+            searchInput.setText(savedInstanceState.getString("search", ""));
+        }
         sortButton.setOnClickListener(v -> showSortDialog());
         groupButton.setOnClickListener(v -> {
             groupByUid = !groupByUid;
             updateControls();
             refreshList();
         });
+        foldersButton = findViewById(R.id.foldersButton);
+        folderSpinner = findViewById(R.id.folderSpinner);
+        foldersButton.setOnClickListener(v -> showFolderManager());
+        folderSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (updatingFolderSpinner || position < 0 || position >= folderFilterIds.size()) {
+                    return;
+                }
+                folderFilter = folderFilterIds.get(position);
+                refreshList();
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
         updateControls();
+        refreshFolderSpinner();
+        setupMultiSelect();
 
         cardList.setOnItemClickListener((parent, view, position, id) -> {
             CardDatabase.CardEntry entry = (CardDatabase.CardEntry) adapter.getItem(position);
@@ -178,10 +217,22 @@ public class CardHistoryActivity extends AppCompatActivity {
         super.onDestroy();
     }
 
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putInt("sortMode", sortMode);
+        outState.putBoolean("groupByUid", groupByUid);
+        outState.putLong("folderFilter", folderFilter);
+        if (searchInput != null) {
+            outState.putString("search", searchInput.getText().toString());
+        }
+    }
+
     private void refreshList() {
+        if (cardList != null) cardList.clearChoices();
         String query = searchInput == null ? "" : searchInput.getText().toString();
         List<CardDatabase.CardEntry> cards =
-                db.queryCards(query, sortMode, groupByUid);
+                db.queryCards(query, sortMode, groupByUid, folderFilter);
         if (adapter == null) {
             adapter = new CardAdapter(cards);
             cardList.setAdapter(adapter);
@@ -255,6 +306,244 @@ public class CardHistoryActivity extends AppCompatActivity {
                     refreshList();
                     dialog.dismiss();
                 })
+                .show();
+    }
+
+    private void refreshFolderSpinner() {
+        if (folderSpinner == null) return;
+        List<CardDatabase.Folder> folders = db.getFolders();
+        List<String> names = new ArrayList<>();
+        List<Long> ids = new ArrayList<>();
+        names.add("All cards");
+        ids.add((long) CardDatabase.FOLDER_ALL);
+        names.add("Unfiled");
+        ids.add((long) CardDatabase.FOLDER_UNFILED);
+        for (CardDatabase.Folder folder : folders) {
+            names.add(folder.name);
+            ids.add(folder.id);
+        }
+        int selected = 0;
+        for (int i = 0; i < ids.size(); i++) {
+            if (ids.get(i) == folderFilter) {
+                selected = i;
+                break;
+            }
+        }
+        folderFilterIds.clear();
+        folderFilterIds.addAll(ids);
+        updatingFolderSpinner = true;
+        ArrayAdapter<String> spinnerAdapter = new ArrayAdapter<>(
+                this, android.R.layout.simple_spinner_item, names);
+        spinnerAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        folderSpinner.setAdapter(spinnerAdapter);
+        folderSpinner.setSelection(selected);
+        updatingFolderSpinner = false;
+    }
+
+    private void setupMultiSelect() {
+        cardList.setChoiceMode(ListView.CHOICE_MODE_MULTIPLE_MODAL);
+        cardList.setMultiChoiceModeListener(new AbsListView.MultiChoiceModeListener() {
+            @Override
+            public void onItemCheckedStateChanged(ActionMode mode, int position,
+                                                  long id, boolean checked) {
+                mode.setTitle(cardList.getCheckedItemCount() + " selected");
+            }
+
+            @Override
+            public boolean onCreateActionMode(ActionMode mode, Menu menu) {
+                mode.getMenuInflater().inflate(R.menu.history_selection, menu);
+                return true;
+            }
+
+            @Override
+            public boolean onPrepareActionMode(ActionMode mode, Menu menu) {
+                return false;
+            }
+
+            @Override
+            public boolean onActionItemClicked(ActionMode mode, MenuItem item) {
+                List<CardDatabase.CardEntry> entries = getCheckedEntries();
+                if (entries.isEmpty()) return false;
+                int id = item.getItemId();
+                if (id == R.id.action_move) {
+                    showMoveDialog(entries, mode);
+                    return true;
+                }
+                if (id == R.id.action_delete) {
+                    confirmDelete(entries, mode);
+                    return true;
+                }
+                return false;
+            }
+
+            @Override
+            public void onDestroyActionMode(ActionMode mode) {
+            }
+        });
+    }
+
+    private List<CardDatabase.CardEntry> getCheckedEntries() {
+        List<CardDatabase.CardEntry> entries = new ArrayList<>();
+        android.util.SparseBooleanArray checked = cardList.getCheckedItemPositions();
+        for (int i = 0; i < checked.size(); i++) {
+            if (!checked.valueAt(i)) continue;
+            int position = checked.keyAt(i);
+            if (position >= 0 && position < adapter.getCount()) {
+                entries.add((CardDatabase.CardEntry) adapter.getItem(position));
+            }
+        }
+        return entries;
+    }
+
+    private void showFolderManager() {
+        List<CardDatabase.Folder> folders = db.getFolders();
+        String[] items = new String[folders.size() + 1];
+        for (int i = 0; i < folders.size(); i++) items[i] = folders.get(i).name;
+        items[folders.size()] = "New folder…";
+        new AlertDialog.Builder(this)
+                .setTitle("Folders")
+                .setItems(items, (dialog, which) -> {
+                    if (which == folders.size()) {
+                        showCreateFolderDialog();
+                    } else {
+                        showFolderOptions(folders.get(which));
+                    }
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    private void showCreateFolderDialog() {
+        EditText input = new EditText(this);
+        input.setHint("Folder name");
+        new AlertDialog.Builder(this)
+                .setTitle("New folder")
+                .setView(input)
+                .setPositiveButton("Create", (dialog, which) -> {
+                    String name = input.getText().toString().trim();
+                    if (!name.isEmpty()) {
+                        db.createFolder(name);
+                        refreshFolderSpinner();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showFolderOptions(CardDatabase.Folder folder) {
+        String[] options = {"Rename", "Delete"};
+        new AlertDialog.Builder(this)
+                .setTitle(folder.name)
+                .setItems(options, (dialog, which) -> {
+                    if (which == 0) {
+                        showRenameFolderDialog(folder);
+                    } else {
+                        confirmDeleteFolder(folder);
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showRenameFolderDialog(CardDatabase.Folder folder) {
+        EditText input = new EditText(this);
+        input.setText(folder.name);
+        input.setSelectAllOnFocus(true);
+        new AlertDialog.Builder(this)
+                .setTitle("Rename folder")
+                .setView(input)
+                .setPositiveButton("Rename", (dialog, which) -> {
+                    String name = input.getText().toString().trim();
+                    if (!name.isEmpty()) {
+                        db.renameFolder(folder.id, name);
+                        refreshFolderSpinner();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void confirmDeleteFolder(CardDatabase.Folder folder) {
+        new AlertDialog.Builder(this)
+                .setTitle("Delete folder")
+                .setMessage("Delete \"" + folder.name + "\"? Cards in it move to Unfiled.")
+                .setPositiveButton("Delete", (dialog, which) -> {
+                    db.deleteFolder(folder.id);
+                    if (folderFilter == folder.id) {
+                        folderFilter = CardDatabase.FOLDER_ALL;
+                    }
+                    refreshFolderSpinner();
+                    refreshList();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showMoveDialog(List<CardDatabase.CardEntry> entries) {
+        showMoveDialog(entries, null);
+    }
+
+    private void showMoveDialog(List<CardDatabase.CardEntry> entries, ActionMode mode) {
+        List<CardDatabase.Folder> folders = db.getFolders();
+        String[] items = new String[folders.size() + 2];
+        items[0] = "Unfiled";
+        for (int i = 0; i < folders.size(); i++) items[i + 1] = folders.get(i).name;
+        items[items.length - 1] = "New folder…";
+        new AlertDialog.Builder(this)
+                .setTitle(entries.size() == 1
+                        ? "Move card"
+                        : "Move " + entries.size() + " cards")
+                .setItems(items, (dialog, which) -> {
+                    if (which == items.length - 1) {
+                        createFolderAndMove(entries, mode);
+                    } else {
+                        long target = which == 0
+                                ? CardDatabase.FOLDER_UNFILED
+                                : folders.get(which - 1).id;
+                        db.moveCards(entries, target);
+                        refreshFolderSpinner();
+                        refreshList();
+                        if (mode != null) mode.finish();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void createFolderAndMove(List<CardDatabase.CardEntry> entries, ActionMode mode) {
+        EditText input = new EditText(this);
+        input.setHint("Folder name");
+        new AlertDialog.Builder(this)
+                .setTitle("New folder")
+                .setView(input)
+                .setPositiveButton("Create & move", (dialog, which) -> {
+                    String name = input.getText().toString().trim();
+                    if (!name.isEmpty()) {
+                        long id = db.createFolder(name);
+                        if (id > 0) {
+                            db.moveCards(entries, id);
+                            refreshFolderSpinner();
+                            refreshList();
+                            if (mode != null) mode.finish();
+                        }
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void confirmDelete(List<CardDatabase.CardEntry> entries, ActionMode mode) {
+        new AlertDialog.Builder(this)
+                .setTitle("Delete")
+                .setMessage("Delete " + entries.size() + " selected card"
+                        + (entries.size() != 1 ? "s" : "")
+                        + "? All scans of each card are removed.")
+                .setPositiveButton("Delete", (dialog, which) -> {
+                    db.deleteCards(entries);
+                    refreshList();
+                    if (mode != null) mode.finish();
+                })
+                .setNegativeButton("Cancel", null)
                 .show();
     }
 
@@ -432,7 +721,7 @@ public class CardHistoryActivity extends AppCompatActivity {
 
     private void showExportAllDialog() {
         List<CardDatabase.CardEntry> cards =
-                db.queryCards("", CardDatabase.SORT_RECENT, false);
+                db.queryCards("", CardDatabase.SORT_RECENT, false, CardDatabase.FOLDER_ALL);
         if (cards.isEmpty()) {
             Toast.makeText(this, "No cards to export", Toast.LENGTH_SHORT).show();
             return;
@@ -542,6 +831,9 @@ public class CardHistoryActivity extends AppCompatActivity {
             if (entry.productSummary != null && !entry.productSummary.isEmpty()) {
                 sb.append(" · ").append(entry.productSummary);
             }
+            if (entry.folderName != null && !entry.folderName.isEmpty()) {
+                sb.append(" · ").append(entry.folderName);
+            }
             if (groupByUid && entry.scanCount > 1) {
                 sb.append(" · ").append(entry.scanCount).append(" scans");
             }
@@ -557,6 +849,7 @@ public class CardHistoryActivity extends AppCompatActivity {
             ImageView arrow = v.findViewById(R.id.arrowIcon);
             arrow.setOnClickListener(v1 -> showCardMenu(entry, v1));
 
+            v.setActivated(cardList.isItemChecked(pos));
             return v;
         }
     }
@@ -569,6 +862,7 @@ public class CardHistoryActivity extends AppCompatActivity {
         popup.getMenu().add(0, 4, 0, "Duplicate");
         popup.getMenu().add(0, 5, 0, "Delete");
         popup.getMenu().add(0, 6, 0, "Compare");
+        popup.getMenu().add(0, 8, 0, "Move to folder");
         if (groupByUid && entry.uid != null && !entry.uid.isEmpty()) {
             popup.getMenu().add(0, 7, 0, "Show scans (" + entry.scanCount + ")");
         }
@@ -598,6 +892,12 @@ public class CardHistoryActivity extends AppCompatActivity {
                 case 7: // Show scans of this serial
                     showScansDialog(entry);
                     return true;
+                case 8: { // Move to folder
+                    List<CardDatabase.CardEntry> one = new ArrayList<>();
+                    one.add(entry);
+                    showMoveDialog(one);
+                    return true;
+                }
             }
             return false;
         });
@@ -625,10 +925,10 @@ public class CardHistoryActivity extends AppCompatActivity {
     }
 
     private void deleteCardDialog(CardDatabase.CardEntry entry) {
-        boolean group = groupByUid && entry.uid != null && !entry.uid.isEmpty() && entry.scanCount > 1;
+        boolean whole = entry.uid != null && !entry.uid.isEmpty() && entry.scanCount > 1;
         AlertDialog.Builder builder = new AlertDialog.Builder(this);
         builder.setTitle("Delete Card");
-        builder.setMessage(group
+        builder.setMessage(whole
                 ? "Delete \"" + entry.getDisplayName() + "\" and all " + entry.scanCount + " scans?"
                 : "Delete \"" + entry.getDisplayName() + "\"?");
         builder.setPositiveButton("Delete", (dialog, which) -> {
