@@ -79,7 +79,7 @@ public class CardActivity extends AppCompatActivity {
         } else if (m_Card != null) {
             switch (m_Card.getType()) {
                 case OPUS:
-                    setTitle("OPUS Card");
+                    setTitle("OPUS card");
                     break;
                 case OCCASIONNELLE:
                     // The card is a container; the product name is shown in
@@ -217,6 +217,7 @@ public class CardActivity extends AppCompatActivity {
         dumpButton.setOnClickListener(v -> {
             Intent dumpIntent = new Intent(this, DataDumpActivity.class);
             dumpIntent.putExtra("Card", m_Card);
+            dumpIntent.putExtra("entryUid", getIntent().getStringExtra("entryUid"));
             startActivity(dumpIntent);
         });
 
@@ -671,7 +672,24 @@ public class CardActivity extends AppCompatActivity {
 
     private void exportCardJson() {
         try {
-            String json = m_Card.rawJson();
+            org.json.JSONObject obj = new org.json.JSONObject(m_Card.rawJson());
+            obj.put("name", getTitle().toString());
+            String uid = getIntent().getStringExtra("entryUid");
+            if (uid != null && !uid.isEmpty()) {
+                CardDatabase.Organization org =
+                        CardDatabase.getInstance(this).getOrganization(uid);
+                if (org != null) {
+                    if (org.folderName != null && !org.folderName.isEmpty()) {
+                        obj.put("folder", org.folderName);
+                    }
+                    if (!org.tagNames.isEmpty()) {
+                        org.json.JSONArray tags = new org.json.JSONArray();
+                        for (String tag : org.tagNames) tags.put(tag);
+                        obj.put("tags", tags);
+                    }
+                }
+            }
+            String json = obj.toString(2);
             String type = m_Card.getType() == Card.CardType.OPUS ? "OPUS" : "MIFARE";
             String code = String.format("%04X", m_Card.getProductCode());
             java.text.SimpleDateFormat sdf = new java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US);

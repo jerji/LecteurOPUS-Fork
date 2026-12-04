@@ -201,6 +201,23 @@ public class DataDumpActivity extends AppCompatActivity {
     private void saveJson() {
         try {
             String json = m_Card.rawJson();
+            String uid = getIntent().getStringExtra("entryUid");
+            if (uid != null && !uid.isEmpty()) {
+                CardDatabase.Organization org =
+                        CardDatabase.getInstance(this).getOrganization(uid);
+                if (org != null) {
+                    org.json.JSONObject obj = new org.json.JSONObject(json);
+                    if (org.folderName != null && !org.folderName.isEmpty()) {
+                        obj.put("folder", org.folderName);
+                    }
+                    if (!org.tagNames.isEmpty()) {
+                        org.json.JSONArray tags = new org.json.JSONArray();
+                        for (String tag : org.tagNames) tags.put(tag);
+                        obj.put("tags", tags);
+                    }
+                    json = obj.toString(2);
+                }
+            }
             String type = m_Card.getType() == Card.CardType.OPUS ? "OPUS" : "MIFARE";
             String code = String.format(Locale.US, "%04X", m_Card.getProductCode());
             SimpleDateFormat sdf = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US);

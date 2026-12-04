@@ -644,6 +644,17 @@ public class CardDatabase extends SQLiteOpenHelper {
         }
     }
 
+    /** Folder and tag names for a serial, used when exporting a card. */
+    public static final class Organization {
+        public final String folderName;
+        public final List<String> tagNames;
+
+        public Organization(String folderName, List<String> tagNames) {
+            this.folderName = folderName;
+            this.tagNames = tagNames;
+        }
+    }
+
     public List<Tag> getTags() {
         List<Tag> tags = new ArrayList<>();
         Cursor c = getReadableDatabase().rawQuery(
@@ -679,6 +690,36 @@ public class CardDatabase extends SQLiteOpenHelper {
         }
     }
 
+    /** Finds a folder by name, creating it when importing a new name. */
+    private long folderIdForName(String name) {
+        if (name == null || name.trim().isEmpty()) return 0;
+        String trimmed = name.trim();
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT id FROM " + TABLE_FOLDERS +
+                        " WHERE name=? COLLATE NOCASE LIMIT 1",
+                new String[]{trimmed});
+        long id = 0;
+        if (c.moveToFirst()) id = c.getLong(0);
+        c.close();
+        if (id == 0) id = createFolder(trimmed);
+        return id > 0 ? id : 0;
+    }
+
+    /** Finds a tag by name, creating it when importing a new name. */
+    private long tagIdForName(String name) {
+        if (name == null || name.trim().isEmpty()) return 0;
+        String trimmed = name.trim();
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT id FROM " + TABLE_TAGS +
+                        " WHERE name=? COLLATE NOCASE LIMIT 1",
+                new String[]{trimmed});
+        long id = 0;
+        if (c.moveToFirst()) id = c.getLong(0);
+        c.close();
+        if (id == 0) id = createTag(trimmed);
+        return id > 0 ? id : 0;
+    }
+
     public List<Long> getCardTagIds(String uid) {
         List<Long> ids = new ArrayList<>();
         if (uid == null || uid.isEmpty()) return ids;
@@ -688,6 +729,29 @@ public class CardDatabase extends SQLiteOpenHelper {
         while (c.moveToNext()) ids.add(c.getLong(0));
         c.close();
         return ids;
+    }
+
+    /** Folder and tag names for a serial, used when exporting a card. */
+    public Organization getOrganization(String uid) {
+        if (uid == null || uid.isEmpty()) return null;
+        String folderName = null;
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT f.name FROM " + TABLE + " s LEFT JOIN " + TABLE_FOLDERS +
+                        " f ON f.id = s." + COL_FOLDER_ID +
+                        " WHERE s." + COL_UID + "=? ORDER BY s." + COL_SCAN_TIME +
+                        " DESC LIMIT 1",
+                new String[]{uid});
+        if (c.moveToFirst() && !c.isNull(0)) folderName = c.getString(0);
+        c.close();
+
+        List<String> tagNames = new ArrayList<>();
+        Cursor t = getReadableDatabase().rawQuery(
+                "SELECT t.name FROM " + TABLE_CARD_TAGS + " ct JOIN " + TABLE_TAGS +
+                        " t ON t.id = ct.tag_id WHERE ct.uid=? ORDER BY t.name COLLATE NOCASE",
+                new String[]{uid});
+        while (t.moveToNext()) tagNames.add(t.getString(0));
+        t.close();
+        return new Organization(folderName, tagNames);
     }
 
     public void setCardTags(String uid, List<Long> tagIds) {
@@ -809,6 +873,9 @@ public class CardDatabase extends SQLiteOpenHelper {
             String summary = decoded != null ? productSummary(decoded) : productName;
             int contractCount = decoded != null && decoded.getContract() != null
                     ? decoded.getContract().size() : 0;
+            String folderName = obj.optString("folder", "");
+            long folderId = folderIdForName(folderName);
+            org.json.JSONArray tagArray = obj.optJSONArray("tags");
 
             SQLiteDatabase db = getWritableDatabase();
             SQLiteStatement stmt = db.compileStatement(
@@ -816,8 +883,8 @@ public class CardDatabase extends SQLiteOpenHelper {
                     COL_SCAN_TIME + "," + COL_CARD_TYPE + "," + COL_PRODUCT_CODE + "," +
                     COL_PRODUCT_NAME + "," + COL_PRODUCT_SUMMARY + "," + COL_LABEL + "," +
                     COL_RAW_XML + "," + COL_UID + "," + COL_OPERATOR + "," +
-                    COL_CONTRACT_COUNT + "," + COL_EXTRA +
-                    ") VALUES (?,?,?,?,?,?,?,?,?,?,?)");
+                    COL_CONTRACT_COUNT + "," + COL_EXTRA + "," + COL_FOLDER_ID +
+                    ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?)");
             stmt.bindLong(1, obj.optLong("scanTime", System.currentTimeMillis()));
             stmt.bindString(2, type);
             stmt.bindLong(3, productCode);
@@ -833,8 +900,20 @@ public class CardDatabase extends SQLiteOpenHelper {
             stmt.bindLong(9, operatorId != 0 ? operatorId : obj.optInt("operator", 0));
             stmt.bindLong(10, contractCount);
             stmt.bindBlob(11, CardExtrasCodec.encode(extras));
+            if (folderId > 0) stmt.bindLong(12, folderId); else stmt.bindNull(12);
             long id = stmt.executeInsert();
             stmt.close();
+
+            if (tagArray != null && uid != null && !uid.isEmpty()) {
+                List<Long> tagIds = new ArrayList<>();
+                for (int i = 0; i < tagArray.length(); i++) {
+                    String tagName = tagArray.optString(i, "").trim();
+                    if (tagName.isEmpty()) continue;
+                    long tagId = tagIdForName(tagName);
+                    if (tagId > 0) tagIds.add(tagId);
+                }
+                setCardTags(uid, tagIds);
+            }
             return id;
         } catch (Exception e) {
             return -1;
@@ -1020,8 +1099,9 @@ public class CardDatabase extends SQLiteOpenHelper {
         if (stored.startsWith("Unknown")) return false;
         if (stored.startsWith("Imported (")) return false;
         if (stored.startsWith("Code 0x")) return false;
-        if (stored.startsWith("OPUS card") || stored.startsWith("Occasional card")
-                || stored.equals("Card")) {
+        String lower = stored.toLowerCase(java.util.Locale.US);
+        if (lower.startsWith("opus card") || lower.startsWith("occasional card")
+                || lower.equals("card")) {
             return false;
         }
         AtlasProductMap map = Contract.getProductMap();

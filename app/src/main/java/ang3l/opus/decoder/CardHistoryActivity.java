@@ -990,22 +990,40 @@ public class CardHistoryActivity extends AppCompatActivity {
         builder.show();
     }
 
+    private org.json.JSONObject cardJsonForEntry(CardDatabase.CardEntry entry) {
+        try {
+            Card card = cardFromEntry(entry);
+            if (card == null) return null;
+            org.json.JSONObject obj = new org.json.JSONObject(card.rawJson());
+            obj.put("name", entry.getDisplayName());
+            if (entry.label != null && !entry.label.isEmpty()) {
+                obj.put("label", entry.label);
+            }
+            obj.put("scanTime", entry.scanTime);
+            if (entry.folderName != null && !entry.folderName.isEmpty()) {
+                obj.put("folder", entry.folderName);
+            }
+            if (entry.tagNames != null && !entry.tagNames.isEmpty()) {
+                org.json.JSONArray tags = new org.json.JSONArray();
+                for (String tag : entry.tagNames.split(",")) {
+                    String name = tag.trim();
+                    if (!name.isEmpty()) tags.put(name);
+                }
+                if (tags.length() > 0) obj.put("tags", tags);
+            }
+            return obj;
+        } catch (Exception e) {
+            FileLog.e(TAG, "cardJsonForEntry error: " + e.getMessage());
+            return null;
+        }
+    }
+
     private String buildExportJson(List<CardDatabase.CardEntry> cards) {
         try {
             org.json.JSONArray arr = new org.json.JSONArray();
             for (CardDatabase.CardEntry entry : cards) {
-                Card card = cardFromEntry(entry);
-                if (card != null) {
-                    org.json.JSONObject obj = new org.json.JSONObject(card.rawJson());
-                    // Include the card name (label) and original scan time.
-                    String name = entry.getDisplayName();
-                    if (name != null) obj.put("name", name);
-                    if (entry.label != null && !entry.label.isEmpty()) {
-                        obj.put("label", entry.label);
-                    }
-                    obj.put("scanTime", entry.scanTime);
-                    arr.put(obj);
-                }
+                org.json.JSONObject obj = cardJsonForEntry(entry);
+                if (obj != null) arr.put(obj);
             }
             return arr.toString(2);
         } catch (Exception e) {
@@ -1210,7 +1228,12 @@ public class CardHistoryActivity extends AppCompatActivity {
                 Toast.makeText(this, "Cannot export: invalid card data", Toast.LENGTH_SHORT).show();
                 return;
             }
-            String json = card.rawJson();
+            org.json.JSONObject obj = cardJsonForEntry(entry);
+            if (obj == null) {
+                Toast.makeText(this, "Cannot export: invalid card data", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String json = obj.toString(2);
             String type = card.getType() == Card.CardType.OPUS ? "OPUS" : "MIFARE";
             String code = String.format("%04X", card.getProductCode());
             SimpleDateFormat sdf = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US);
