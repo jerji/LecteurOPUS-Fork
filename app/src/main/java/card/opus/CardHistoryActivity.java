@@ -727,7 +727,8 @@ public class CardHistoryActivity extends AppCompatActivity {
                 s.append(" until ").append(Utils.DateToStringShort(c.getValidityDate()));
             }
         } else {
-            s.append(" — ").append(c.getNbTicket()).append(" trips");
+            s.append(" — ").append(c.getNbTicket())
+                    .append(c.getNbTicket() == 1 ? " trip left" : " trips left");
         }
         s.append(c.isValid() ? " [valid]" : " [expired]");
         return s.toString();

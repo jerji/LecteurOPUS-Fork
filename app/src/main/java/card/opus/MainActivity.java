@@ -28,6 +28,7 @@ public class MainActivity extends AppCompatActivity implements CardReader.Accoun
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
         Utils.applySystemBarInsets(this);
+        Contract.loadProductCodes(this);
         mCardReader = new CardReader(this);
         // Check if full enumeration mode was requested
         if (getIntent().getBooleanExtra("fullEnumeration", false)) {

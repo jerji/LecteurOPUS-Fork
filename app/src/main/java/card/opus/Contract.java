@@ -10,6 +10,9 @@ import java.io.InputStream;
 import java.io.Serializable;
 import java.util.Arrays;
 import java.util.Calendar;
+import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Created by etienned on 12/28/16.
@@ -153,6 +156,33 @@ public class Contract implements Serializable {
      */
     public int getProductLookupCode() {
         return m_ProductNumber14 >= 0 ? m_ProductNumber14 : productCode;
+    }
+
+    /**
+     * Total trips encoded by the product title, or -1 when the title does not
+     * name a trip count.  MIFARE page 3 is an OTP bitmap: when it is all zero
+     * no ticket has been consumed, so the remaining count is the product's
+     * total (e.g. "ZoneA 2trips*" -> 2).  Time-based titles return 0.
+     */
+    private int productTripCount() {
+        String name = getProductName();
+        if (name == null) return -1;
+        String n = name.toLowerCase(Locale.US);
+        if (n.contains("unlimit") || n.contains("day pass")
+                || n.contains("monthly") || n.contains("month")) {
+            return 0;
+        }
+        Matcher m = Pattern.compile("(\\d+)\\s*(?:trips?|passages?|billets?|free)")
+                .matcher(n);
+        if (m.find()) {
+            try {
+                return Integer.parseInt(m.group(1));
+            } catch (NumberFormatException ignored) {
+                return -1;
+            }
+        }
+        if (n.contains("regular ticket")) return 1;
+        return -1;
     }
 
     /** Recovered 6/1/7 network/BitTest/seller split; -1 for OPUS. */
@@ -444,6 +474,19 @@ public class Contract implements Serializable {
             m_Valid = true;
             while(m_nbTicket < 32 && Utils.bytesToInt(page3,31 - m_nbTicket, 1) == 0){
                 m_nbTicket += 1;
+            }
+        }
+
+        // Page 3 is the NXP OTP ticket bitmap.  When it is all zero no ticket
+        // has been consumed, so the remaining count is the product's total.
+        // The old page10 heuristic returned 0 for a full 2-trip card.
+        int productTrips = productTripCount();
+        if (productTrips > 0) {
+            if (sameHex(page3, "00000000")) {
+                m_nbTicket = productTrips;
+                m_Valid = true;
+            } else if (m_nbTicket > productTrips) {
+                m_nbTicket = productTrips;
             }
         }
 

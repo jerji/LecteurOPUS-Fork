@@ -60,6 +60,7 @@ public class CardActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_card);
         Utils.applySystemBarInsets(this);
+        Contract.loadProductCodes(this);
 
         Intent intent = getIntent();
         m_Card = (Card)intent.getSerializableExtra("Card");
@@ -469,7 +470,8 @@ public class CardActivity extends AppCompatActivity {
             if (c.isSubscription() && c.getValidityDate() != null) {
                 detail = " until " + Utils.DateToStringShort(c.getValidityDate());
             } else if (!c.isSubscription()) {
-                detail = " — " + c.getNbTicket() + " trips";
+                int left = c.getNbTicket();
+                detail = " — " + left + (left == 1 ? " trip left" : " trips left");
             }
 
             nameView.setText(name + detail);
