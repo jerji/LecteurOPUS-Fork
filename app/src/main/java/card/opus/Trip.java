@@ -176,10 +176,14 @@ public class Trip implements Serializable {
                     case XmlPullParser.START_TAG:
                         node = operatorXml.getName();
                         if(node.equals("operator")) {
-                            if (operatorXml.getAttributeValue(null, "id").equals("" + m_operatorId)) {
-                                logo = operatorXml.getAttributeValue(null, "logo");
-                                busFile = operatorXml.getAttributeValue(null, "file");
-                                m_operatorName = operatorXml.getAttributeValue(null, "name");
+                            String operatorId = operatorXml.getAttributeValue(null, "id");
+                            if (operatorId != null && operatorId.equals("" + m_operatorId)) {
+                                String operatorLogo = operatorXml.getAttributeValue(null, "logo");
+                                String operatorFile = operatorXml.getAttributeValue(null, "file");
+                                if (operatorLogo != null) logo = operatorLogo;
+                                if (operatorFile != null) busFile = operatorFile;
+                                String operatorName = operatorXml.getAttributeValue(null, "name");
+                                if (operatorName != null) m_operatorName = operatorName;
                                 break outerloop;
                             }
                         }
@@ -192,34 +196,53 @@ public class Trip implements Serializable {
         }
 
         // Find bus in XML file
-        if (!busFile.equals("")) {
+        if (!busFile.isEmpty()) {
             int xmlId = ctx.getResources().getIdentifier(busFile, "xml", ctx.getPackageName());
-            XmlResourceParser busXml = ctx.getResources().getXml(xmlId);
-            try {
-                int event = busXml.getEventType();
-                outerloop:
-                while (event != XmlPullParser.END_DOCUMENT) {
-                    switch (event) {
-                        case XmlPullParser.START_TAG:
-                            node = busXml.getName();
-                            if (node.equals("bus")) {
-                                if (busXml.getAttributeValue(null, "id").equals("" + m_busId)) {
-                                    m_busName = busXml.getAttributeValue(null, "name");
-                                    logo = busXml.getAttributeValue(null, "logo");
-                                    break outerloop;
+            if (xmlId != 0) {
+                try {
+                    XmlResourceParser busXml = ctx.getResources().getXml(xmlId);
+                    int event = busXml.getEventType();
+                    outerloop:
+                    while (event != XmlPullParser.END_DOCUMENT) {
+                        switch (event) {
+                            case XmlPullParser.START_TAG:
+                                node = busXml.getName();
+                                if (node.equals("bus")) {
+                                    String busId = busXml.getAttributeValue(null, "id");
+                                    if (busId != null && busId.equals("" + m_busId)) {
+                                        String busName = busXml.getAttributeValue(null, "name");
+                                        if (busName != null) m_busName = busName;
+                                        // Not every operator file has a per-bus
+                                        // logo (rtl.xml does not); keep the
+                                        // operator logo in that case.
+                                        String busLogo = busXml.getAttributeValue(null, "logo");
+                                        logo = pickLogo(logo, busLogo);
+                                        break outerloop;
+                                    }
                                 }
-                            }
-                            break;
+                                break;
+                        }
+                        event = busXml.next();
                     }
-                    event = busXml.next();
+                } catch (Exception e) {
+                    Log.e("CardActivity", "Error parsing stations XML file: " + e.getMessage());
                 }
-            } catch (Exception e) {
-                Log.e("CardActivity", "Error parsing stations XML file: " + e.getMessage());
             }
         }
         m_logoId = R.mipmap.bus_logo;
-        if (!logo.equals("")){
-            m_logoId = ctx.getResources().getIdentifier(logo, "drawable", ctx.getPackageName());
+        if (logo != null && !logo.isEmpty()) {
+            int logoId = ctx.getResources().getIdentifier(logo, "drawable", ctx.getPackageName());
+            if (logoId != 0) m_logoId = logoId;
         }
+    }
+
+    /**
+     * Pick the per-bus logo when the operator file defines one, otherwise keep
+     * the operator logo.  Some files (notably {@code rtl.xml}) have no
+     * per-bus {@code logo} attribute; assigning the null attribute directly
+     * used to crash the card screen on RTL trips.
+     */
+    static String pickLogo(String operatorLogo, String busLogo) {
+        return busLogo != null && !busLogo.isEmpty() ? busLogo : operatorLogo;
     }
 }
