@@ -134,18 +134,25 @@ public class CardHistoryActivity extends AppCompatActivity {
         }
     }
 
+    /** Rebuilds a saved card and restores its diagnostic extras. */
+    private Card cardFromEntry(CardDatabase.CardEntry entry) {
+        Card card = Card.fromRawSerialize(entry.rawXml);
+        if (card != null && entry.extraData != null && !entry.extraData.isEmpty()) {
+            card.getExtraData().putAll(entry.extraData);
+        }
+        return card;
+    }
+
     private void openCard(CardDatabase.CardEntry entry) {
         try {
-            // Reconstruct Card from raw XML
-            String rawXml = entry.rawXml;
-            if (rawXml == null || rawXml.isEmpty()) {
+            if (entry.rawXml == null || entry.rawXml.isEmpty()) {
                 Toast.makeText(this, "Cannot open: no card data", Toast.LENGTH_SHORT).show();
                 return;
             }
 
-            Card card = Card.fromRawSerialize(rawXml);
+            Card card = cardFromEntry(entry);
             if (card == null) {
-                FileLog.e(TAG, "openCard: fromRawSerialize returned null for " + rawXml.substring(0, Math.min(rawXml.length(), 80)));
+                FileLog.e(TAG, "openCard: fromRawSerialize returned null for " + entry.rawXml.substring(0, Math.min(entry.rawXml.length(), 80)));
                 Toast.makeText(this, "Cannot open: invalid card data", Toast.LENGTH_SHORT).show();
                 return;
             }
@@ -311,7 +318,7 @@ public class CardHistoryActivity extends AppCompatActivity {
         try {
             org.json.JSONArray arr = new org.json.JSONArray();
             for (CardDatabase.CardEntry entry : cards) {
-                Card card = Card.fromRawSerialize(entry.rawXml);
+                Card card = cardFromEntry(entry);
                 if (card != null) {
                     org.json.JSONObject obj = new org.json.JSONObject(card.rawJson());
                     // Include the custom display name and original scan time
@@ -462,7 +469,7 @@ public class CardHistoryActivity extends AppCompatActivity {
 
     private void exportCardJson(CardDatabase.CardEntry entry) {
         try {
-            Card card = Card.fromRawSerialize(entry.rawXml);
+            Card card = cardFromEntry(entry);
             if (card == null) {
                 Toast.makeText(this, "Cannot export: invalid card data", Toast.LENGTH_SHORT).show();
                 return;
@@ -487,7 +494,7 @@ public class CardHistoryActivity extends AppCompatActivity {
 
     private void copyCardJson(CardDatabase.CardEntry entry) {
         try {
-            Card card = Card.fromRawSerialize(entry.rawXml);
+            Card card = cardFromEntry(entry);
             if (card == null) {
                 Toast.makeText(this, "Cannot copy: invalid card data", Toast.LENGTH_SHORT).show();
                 return;
