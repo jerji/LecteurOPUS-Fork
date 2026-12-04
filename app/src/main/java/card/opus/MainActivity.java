@@ -17,9 +17,9 @@ public class MainActivity extends AppCompatActivity implements CardReader.Accoun
     // activity is interested in NFC-A devices (including other Android devices), and that the
     // system should not check for the presence of NDEF-formatted data (e.g. Android Beam).
     public static int FLAG_MIFARE =
-            NfcAdapter.FLAG_READER_NFC_A;
+            NfcAdapter.FLAG_READER_NFC_A | NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK;
     public static int FLAG_OPUS =
-            NfcAdapter.FLAG_READER_NFC_B;
+            NfcAdapter.FLAG_READER_NFC_B | NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK;
     public CardReader mCardReader;
     private long mLastEnumerationToastAt = 0L;
 
