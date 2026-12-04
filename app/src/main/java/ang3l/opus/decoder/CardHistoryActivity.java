@@ -67,11 +67,16 @@ public class CardHistoryActivity extends AppCompatActivity {
     private Button groupButton;
     private Button foldersButton;
     private Spinner folderSpinner;
+    private Button tagsButton;
     private boolean updatingFolderSpinner;
     private final List<Long> folderFilterIds = new ArrayList<>();
     private int sortMode = CardDatabase.SORT_RECENT;
     private boolean groupByUid = false;
     private long folderFilter = CardDatabase.FOLDER_ALL;
+    private long tagFilter = CardDatabase.TAG_ALL;
+    private static final int PAGE_SIZE = 200;
+    private boolean hasMore;
+    private boolean loadingMore;
     private final android.os.Handler searchHandler =
             new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable searchRunnable = this::refreshList;
@@ -84,6 +89,7 @@ public class CardHistoryActivity extends AppCompatActivity {
             sortMode = savedInstanceState.getInt("sortMode", CardDatabase.SORT_RECENT);
             groupByUid = savedInstanceState.getBoolean("groupByUid", false);
             folderFilter = savedInstanceState.getLong("folderFilter", CardDatabase.FOLDER_ALL);
+            tagFilter = savedInstanceState.getLong("tagFilter", CardDatabase.TAG_ALL);
         }
         saveJsonLauncher = registerForActivityResult(
                 new androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json"),
@@ -135,7 +141,9 @@ public class CardHistoryActivity extends AppCompatActivity {
         });
         foldersButton = findViewById(R.id.foldersButton);
         folderSpinner = findViewById(R.id.folderSpinner);
+        tagsButton = findViewById(R.id.tagsButton);
         foldersButton.setOnClickListener(v -> showFolderManager());
+        tagsButton.setOnClickListener(v -> showTagFilterDialog());
         folderSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
@@ -153,6 +161,20 @@ public class CardHistoryActivity extends AppCompatActivity {
         updateControls();
         refreshFolderSpinner();
         setupMultiSelect();
+        cardList.setOnScrollListener(new AbsListView.OnScrollListener() {
+            @Override
+            public void onScrollStateChanged(AbsListView view, int scrollState) {
+            }
+
+            @Override
+            public void onScroll(AbsListView view, int firstVisibleItem,
+                                 int visibleItemCount, int totalItemCount) {
+                if (totalItemCount > 0
+                        && firstVisibleItem + visibleItemCount >= totalItemCount - 5) {
+                    loadMore();
+                }
+            }
+        });
 
         cardList.setOnItemClickListener((parent, view, position, id) -> {
             CardDatabase.CardEntry entry = (CardDatabase.CardEntry) adapter.getItem(position);
@@ -223,6 +245,7 @@ public class CardHistoryActivity extends AppCompatActivity {
         outState.putInt("sortMode", sortMode);
         outState.putBoolean("groupByUid", groupByUid);
         outState.putLong("folderFilter", folderFilter);
+        outState.putLong("tagFilter", tagFilter);
         if (searchInput != null) {
             outState.putString("search", searchInput.getText().toString());
         }
@@ -231,16 +254,19 @@ public class CardHistoryActivity extends AppCompatActivity {
     private void refreshList() {
         if (cardList != null) cardList.clearChoices();
         String query = searchInput == null ? "" : searchInput.getText().toString();
-        List<CardDatabase.CardEntry> cards =
-                db.queryCards(query, sortMode, groupByUid, folderFilter);
+        List<CardDatabase.CardEntry> loaded = db.queryCards(
+                query, sortMode, groupByUid, folderFilter, tagFilter, PAGE_SIZE + 1, 0);
+        hasMore = loaded.size() > PAGE_SIZE;
+        if (hasMore) loaded = new ArrayList<>(loaded.subList(0, PAGE_SIZE));
         if (adapter == null) {
-            adapter = new CardAdapter(cards);
+            adapter = new CardAdapter(loaded);
             cardList.setAdapter(adapter);
         } else {
-            adapter.replaceData(cards);
+            adapter.replaceData(loaded);
         }
+        loadingMore = false;
 
-        boolean empty = cards.isEmpty();
+        boolean empty = loaded.isEmpty();
         emptyText.setVisibility(empty ? View.VISIBLE : View.GONE);
         cardList.setVisibility(empty ? View.GONE : View.VISIBLE);
         if (empty) {
@@ -248,19 +274,50 @@ public class CardHistoryActivity extends AppCompatActivity {
                     ? "No cards scanned yet.\nTap the button above to scan your first card."
                     : "No cards match \"" + query.trim() + "\".");
         }
+        updateCount();
+    }
+
+    private void updateCount() {
+        int count = adapter == null ? 0 : adapter.getCount();
+        String more = hasMore ? "+" : "";
         if (groupByUid) {
-            int totalScans = 0;
-            for (CardDatabase.CardEntry entry : cards) totalScans += entry.scanCount;
-            cardCount.setText(cards.size() + " card" + (cards.size() != 1 ? "s" : "")
-                    + " · " + totalScans + " scan" + (totalScans != 1 ? "s" : ""));
+            int scans = adapter == null ? 0 : adapter.totalScans();
+            cardCount.setText(count + more + " card" + (count != 1 ? "s" : "")
+                    + " · " + scans + more + " scan" + (scans != 1 ? "s" : ""));
         } else {
-            cardCount.setText(cards.size() + " scan" + (cards.size() != 1 ? "s" : ""));
+            cardCount.setText(count + more + " scan" + (count != 1 ? "s" : ""));
         }
+    }
+
+    private void loadMore() {
+        if (!hasMore || loadingMore || adapter == null) return;
+        loadingMore = true;
+        String query = searchInput == null ? "" : searchInput.getText().toString();
+        List<CardDatabase.CardEntry> more = db.queryCards(
+                query, sortMode, groupByUid, folderFilter, tagFilter,
+                PAGE_SIZE + 1, adapter.getCount());
+        hasMore = more.size() > PAGE_SIZE;
+        if (hasMore) more = new ArrayList<>(more.subList(0, PAGE_SIZE));
+        adapter.appendData(more);
+        loadingMore = false;
+        updateCount();
     }
 
     private void updateControls() {
         if (sortButton != null) sortButton.setText("Sort: " + sortLabel(sortMode));
         if (groupButton != null) groupButton.setText(groupByUid ? "Group: Serial" : "Group: Off");
+        if (tagsButton != null) {
+            tagsButton.setText(tagFilter == CardDatabase.TAG_ALL
+                    ? "Tags"
+                    : "Tag: " + tagName(tagFilter));
+        }
+    }
+
+    private String tagName(long id) {
+        for (CardDatabase.Tag tag : db.getTags()) {
+            if (tag.id == id) return tag.name;
+        }
+        return "?";
     }
 
     private static String sortLabel(int mode) {
@@ -318,6 +375,12 @@ public class CardHistoryActivity extends AppCompatActivity {
         ids.add((long) CardDatabase.FOLDER_ALL);
         names.add("Unfiled");
         ids.add((long) CardDatabase.FOLDER_UNFILED);
+        names.add("Smart: Not scanned in 90 days");
+        ids.add(CardDatabase.SMART_STALE);
+        names.add("Smart: Unknown product");
+        ids.add(CardDatabase.SMART_UNKNOWN);
+        names.add("Smart: Multi-product");
+        ids.add(CardDatabase.SMART_MULTI);
         for (CardDatabase.Folder folder : folders) {
             names.add(folder.name);
             ids.add(folder.id);
@@ -397,14 +460,20 @@ public class CardHistoryActivity extends AppCompatActivity {
 
     private void showFolderManager() {
         List<CardDatabase.Folder> folders = db.getFolders();
-        String[] items = new String[folders.size() + 1];
+        String[] items = new String[folders.size() + 3];
         for (int i = 0; i < folders.size(); i++) items[i] = folders.get(i).name;
         items[folders.size()] = "New folder…";
+        items[folders.size() + 1] = "Manage tags…";
+        items[folders.size() + 2] = "Clean duplicates…";
         new AlertDialog.Builder(this)
-                .setTitle("Folders")
+                .setTitle("Organize")
                 .setItems(items, (dialog, which) -> {
                     if (which == folders.size()) {
                         showCreateFolderDialog();
+                    } else if (which == folders.size() + 1) {
+                        showTagManager();
+                    } else if (which == folders.size() + 2) {
+                        confirmCleanDuplicates();
                     } else {
                         showFolderOptions(folders.get(which));
                     }
@@ -542,6 +611,172 @@ public class CardHistoryActivity extends AppCompatActivity {
                     db.deleteCards(entries);
                     refreshList();
                     if (mode != null) mode.finish();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showTagFilterDialog() {
+        List<CardDatabase.Tag> tags = db.getTags();
+        String[] items = new String[tags.size() + 1];
+        items[0] = "All tags";
+        int selected = 0;
+        for (int i = 0; i < tags.size(); i++) {
+            items[i + 1] = tags.get(i).name;
+            if (tags.get(i).id == tagFilter) selected = i + 1;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Filter by tag")
+                .setSingleChoiceItems(items, selected, (dialog, which) -> {
+                    tagFilter = which == 0 ? CardDatabase.TAG_ALL : tags.get(which - 1).id;
+                    updateControls();
+                    refreshList();
+                    dialog.dismiss();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showTagEditor(CardDatabase.CardEntry entry) {
+        if (entry.uid == null || entry.uid.isEmpty()) {
+            Toast.makeText(this, "No serial recorded for this card", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        List<CardDatabase.Tag> tags = db.getTags();
+        if (tags.isEmpty()) {
+            showCreateTagDialog(entry);
+            return;
+        }
+        List<Long> current = db.getCardTagIds(entry.uid);
+        String[] names = new String[tags.size()];
+        boolean[] checked = new boolean[tags.size()];
+        for (int i = 0; i < tags.size(); i++) {
+            names[i] = tags.get(i).name;
+            checked[i] = current.contains(tags.get(i).id);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Tags")
+                .setMultiChoiceItems(names, checked, (dialog, which, isChecked) -> {
+                    checked[which] = isChecked;
+                })
+                .setPositiveButton("Save", (dialog, which) -> {
+                    List<Long> ids = new ArrayList<>();
+                    for (int i = 0; i < tags.size(); i++) {
+                        if (checked[i]) ids.add(tags.get(i).id);
+                    }
+                    db.setCardTags(entry.uid, ids);
+                    refreshList();
+                })
+                .setNeutralButton("New tag", (dialog, which) -> showCreateTagDialog(entry))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showCreateTagDialog(CardDatabase.CardEntry entry) {
+        EditText input = new EditText(this);
+        input.setHint("Tag name");
+        new AlertDialog.Builder(this)
+                .setTitle("New tag")
+                .setView(input)
+                .setPositiveButton("Create", (dialog, which) -> {
+                    String name = input.getText().toString().trim();
+                    if (!name.isEmpty()) {
+                        db.createTag(name);
+                        if (entry != null) {
+                            showTagEditor(entry);
+                        } else {
+                            showTagManager();
+                        }
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showTagManager() {
+        List<CardDatabase.Tag> tags = db.getTags();
+        String[] items = new String[tags.size() + 1];
+        for (int i = 0; i < tags.size(); i++) items[i] = tags.get(i).name;
+        items[tags.size()] = "New tag…";
+        new AlertDialog.Builder(this)
+                .setTitle("Tags")
+                .setItems(items, (dialog, which) -> {
+                    if (which == tags.size()) {
+                        showCreateTagDialog(null);
+                    } else {
+                        showTagOptions(tags.get(which));
+                    }
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    private void showTagOptions(CardDatabase.Tag tag) {
+        String[] options = {"Rename", "Delete"};
+        new AlertDialog.Builder(this)
+                .setTitle(tag.name)
+                .setItems(options, (dialog, which) -> {
+                    if (which == 0) {
+                        showRenameTagDialog(tag);
+                    } else {
+                        confirmDeleteTag(tag);
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showRenameTagDialog(CardDatabase.Tag tag) {
+        EditText input = new EditText(this);
+        input.setText(tag.name);
+        input.setSelectAllOnFocus(true);
+        new AlertDialog.Builder(this)
+                .setTitle("Rename tag")
+                .setView(input)
+                .setPositiveButton("Rename", (dialog, which) -> {
+                    String name = input.getText().toString().trim();
+                    if (!name.isEmpty()) {
+                        db.renameTag(tag.id, name);
+                        updateControls();
+                        refreshList();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void confirmDeleteTag(CardDatabase.Tag tag) {
+        new AlertDialog.Builder(this)
+                .setTitle("Delete tag")
+                .setMessage("Delete \"" + tag.name + "\"? It is removed from all cards.")
+                .setPositiveButton("Delete", (dialog, which) -> {
+                    db.deleteTag(tag.id);
+                    if (tagFilter == tag.id) {
+                        tagFilter = CardDatabase.TAG_ALL;
+                    }
+                    updateControls();
+                    refreshList();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void confirmCleanDuplicates() {
+        new AlertDialog.Builder(this)
+                .setTitle("Clean duplicates")
+                .setMessage("Remove older scans that are identical to a newer scan "
+                        + "of the same card?")
+                .setPositiveButton("Clean", (dialog, which) -> {
+                    new Thread(() -> {
+                        int removed = db.cleanDuplicates();
+                        runOnUiThread(() -> {
+                            Toast.makeText(this,
+                                    removed + " duplicate scan"
+                                            + (removed != 1 ? "s" : "") + " removed",
+                                    Toast.LENGTH_LONG).show();
+                            refreshList();
+                        });
+                    }, "dedupe").start();
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
@@ -793,6 +1028,17 @@ public class CardHistoryActivity extends AppCompatActivity {
             notifyDataSetChanged();
         }
 
+        void appendData(List<CardDatabase.CardEntry> more) {
+            items.addAll(more);
+            notifyDataSetChanged();
+        }
+
+        int totalScans() {
+            int total = 0;
+            for (CardDatabase.CardEntry entry : items) total += entry.scanCount;
+            return total;
+        }
+
         @Override
         public int getCount() { return items.size(); }
 
@@ -834,6 +1080,9 @@ public class CardHistoryActivity extends AppCompatActivity {
             if (entry.folderName != null && !entry.folderName.isEmpty()) {
                 sb.append(" · ").append(entry.folderName);
             }
+            if (entry.tagNames != null && !entry.tagNames.isEmpty()) {
+                sb.append(" · ").append(entry.tagNames);
+            }
             if (groupByUid && entry.scanCount > 1) {
                 sb.append(" · ").append(entry.scanCount).append(" scans");
             }
@@ -865,6 +1114,7 @@ public class CardHistoryActivity extends AppCompatActivity {
         popup.getMenu().add(0, 8, 0, "Move to folder");
         if (entry.uid != null && !entry.uid.isEmpty()) {
             popup.getMenu().add(0, 7, 0, "Timeline (" + entry.scanCount + " scans)");
+            popup.getMenu().add(0, 9, 0, "Tags…");
         }
 
         popup.setOnMenuItemClickListener(item -> {
@@ -898,6 +1148,9 @@ public class CardHistoryActivity extends AppCompatActivity {
                     showMoveDialog(one);
                     return true;
                 }
+                case 9: // Tags
+                    showTagEditor(entry);
+                    return true;
             }
             return false;
         });

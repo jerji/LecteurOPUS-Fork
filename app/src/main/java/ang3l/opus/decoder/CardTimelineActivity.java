@@ -60,6 +60,9 @@ public class CardTimelineActivity extends AppCompatActivity {
             } catch (Exception e) {
                 card = null;
             }
+            if (card != null && entry.extraData != null) {
+                card.getExtraData().putAll(entry.extraData);
+            }
             cards.add(card);
         }
 

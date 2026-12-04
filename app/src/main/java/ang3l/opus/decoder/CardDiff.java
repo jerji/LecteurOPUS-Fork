@@ -19,7 +19,7 @@ import java.util.Set;
  */
 public final class CardDiff {
 
-    private static final int MAX_LINES = 8;
+    private static final int MAX_LINES = 12;
 
     private CardDiff() {
     }
@@ -38,6 +38,7 @@ public final class CardDiff {
         diffExpiry(out, older, newer);
         diffProducts(out, older, newer);
         diffTrips(out, older, newer);
+        diffExtras(out, older, newer);
         if (out.isEmpty()) out.add("No change");
         return out;
     }
@@ -98,6 +99,145 @@ public final class CardDiff {
             trim(out);
         }
     }
+
+    private static void diffExtras(List<String> out, Card older, Card newer) {
+        Map<String, byte[]> before = older.getExtraData();
+        Map<String, byte[]> after = newer.getExtraData();
+        if (before == null) before = java.util.Collections.emptyMap();
+        if (after == null) after = java.util.Collections.emptyMap();
+
+        diffFoundFiles(out, before.get("_found_files"), after.get("_found_files"));
+        if (changed(before.get("_enum_report"), after.get("_enum_report"))) {
+            out.add("Deep scan report changed");
+        } else if (changed(before.get("_enum_summary"), after.get("_enum_summary"))) {
+            out.add("Deep scan summary changed");
+        } else if (changed(before.get("_enum_files"), after.get("_enum_files"))) {
+            out.add("Deep scan file details changed");
+        }
+
+        if (changed(before.get("_sv_get"), after.get("_sv_get"))
+                || changed(before.get("_sv_get_raw"), after.get("_sv_get_raw"))) {
+            out.add("Stored-value response changed");
+        }
+        if (changed(before.get("_sv_get_sw"), after.get("_sv_get_sw"))) {
+            out.add("Stored-value status changed");
+        }
+        int readRule = countChangedByPrefix(before, after, "_readrule_")
+                + countChangedByPrefix(before, after, "_read_rule_");
+        if (readRule > 0) {
+            out.add("Read-rule records changed (" + readRule + ")");
+        }
+
+        if (changed(before.get("_atr_hist"), after.get("_atr_hist"))) {
+            out.add("ATR changed");
+        }
+        if (changed(before.get("_ats_hi"), after.get("_ats_hi"))) {
+            out.add("ATS changed");
+        }
+        if (changed(before.get("_uid"), after.get("_uid"))) {
+            out.add("Serial changed");
+        }
+        if (changed(before.get("_card_tech"), after.get("_card_tech"))) {
+            out.add("Card technology changed");
+        }
+        if (changed(before.get("_tech"), after.get("_tech"))) {
+            out.add("Technologies changed");
+        }
+
+        int other = countOtherChanges(before, after);
+        if (other > 0) {
+            out.add("Other diagnostics changed (" + other + ")");
+        }
+        trim(out);
+    }
+
+    private static void diffFoundFiles(List<String> out, byte[] beforeRaw, byte[] afterRaw) {
+        Set<String> before = fids(beforeRaw);
+        Set<String> after = fids(afterRaw);
+        if (before.isEmpty() && after.isEmpty()) return;
+        Set<String> added = new HashSet<>(after);
+        added.removeAll(before);
+        Set<String> removed = new HashSet<>(before);
+        removed.removeAll(after);
+        if (added.isEmpty() && removed.isEmpty()) return;
+
+        StringBuilder line = new StringBuilder("Deep scan files:");
+        appendFids(line, "+", added);
+        appendFids(line, "−", removed);
+        out.add(line.toString());
+    }
+
+    private static Set<String> fids(byte[] raw) {
+        Set<String> out = new HashSet<>();
+        if (raw == null) return out;
+        String text = new String(raw, java.nio.charset.StandardCharsets.UTF_8);
+        for (String part : text.split(",")) {
+            String fid = part.trim().toUpperCase(Locale.US);
+            if (!fid.isEmpty()) out.add(fid);
+        }
+        return out;
+    }
+
+    private static void appendFids(StringBuilder line, String sign, Set<String> fids) {
+        if (fids.isEmpty()) return;
+        line.append(' ').append(sign);
+        int shown = 0;
+        for (String fid : fids) {
+            if (shown > 0) line.append(',');
+            line.append(fid);
+            if (++shown == 4) {
+                line.append('…');
+                break;
+            }
+        }
+    }
+
+    private static boolean changed(byte[] before, byte[] after) {
+        return !java.util.Arrays.equals(before, after);
+    }
+
+    private static int countChangedByPrefix(Map<String, byte[]> before,
+                                            Map<String, byte[]> after, String prefix) {
+        Set<String> keys = new HashSet<>();
+        keys.addAll(before.keySet());
+        keys.addAll(after.keySet());
+        int count = 0;
+        for (String key : keys) {
+            if (key.startsWith(prefix) && changed(before.get(key), after.get(key))) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static int countOtherChanges(Map<String, byte[]> before,
+                                         Map<String, byte[]> after) {
+        Set<String> keys = new HashSet<>();
+        keys.addAll(before.keySet());
+        keys.addAll(after.keySet());
+        int count = 0;
+        for (String key : keys) {
+            if (HANDLED_EXTRAS.contains(key)) continue;
+            boolean handledPrefix = false;
+            for (String prefix : HANDLED_PREFIXES) {
+                if (key.startsWith(prefix)) {
+                    handledPrefix = true;
+                    break;
+                }
+            }
+            if (!handledPrefix && changed(before.get(key), after.get(key))) count++;
+        }
+        return count;
+    }
+
+    private static final Set<String> HANDLED_EXTRAS = new HashSet<>(java.util.Arrays.asList(
+            "_found_files", "_enum_report", "_enum_summary", "_enum_files",
+            "_sv_get", "_sv_get_raw", "_sv_get_sw",
+            "_atr_hist", "_ats_hi", "_uid", "_card_tech", "_tech"));
+
+    private static final String[] HANDLED_PREFIXES = {
+            "_readrule_", "_read_rule_"
+    };
 
     private static Map<String, ProductState> products(Card card) {
         Map<String, ProductState> out = new LinkedHashMap<>();
