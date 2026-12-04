@@ -187,6 +187,41 @@ public class AtlasEnumerationTest {
     }
 
     @Test
+    public void offlinePlanForKnownFiles() {
+        // FCI strings captured by the 12-card deep scan (SW 9000 stripped).
+        AtlasEnumeration.Fcp icc = AtlasEnumeration.parseFci(hex(
+                "85170204021D011F00000000000000000000000000000000009000"), 0x0002);
+        assertEquals(AtlasEnumeration.FileType.FIXED_RECORD, icc.type);
+        assertEquals(29, icc.recordLength);
+        assertEquals(1, icc.recordCount);
+        assertEquals(1, AtlasEnumeration.planReads(icc, 4).ops.size());
+
+        AtlasEnumeration.Fcp env = AtlasEnumeration.parseFci(hex(
+                "85170704021D011F10000000010000000000000000000000009000"), 0x2001);
+        assertEquals(AtlasEnumeration.FileType.FIXED_RECORD, env.type);
+        assertEquals(29, env.recordLength);
+        assertEquals(1, AtlasEnumeration.planReads(env, 4).ops.size());
+
+        AtlasEnumeration.Fcp trips = AtlasEnumeration.parseFci(hex(
+                "85170804041D031F10101000030303000000000000000000009000"), 0x2010);
+        assertEquals(AtlasEnumeration.FileType.VARIABLE_RECORD, trips.type);
+        assertEquals(29, trips.recordLength);
+        assertEquals(3, trips.recordCount);
+        assertEquals(3, AtlasEnumeration.planReads(trips, 4).ops.size());
+
+        AtlasEnumeration.Fcp contracts = AtlasEnumeration.parseFci(hex(
+                "85170904021D041F10100000020300000000000000000000009000"), 0x2020);
+        assertEquals(AtlasEnumeration.FileType.FIXED_RECORD, contracts.type);
+        assertEquals(4, contracts.recordCount);
+        assertEquals(4, AtlasEnumeration.planReads(contracts, 4).ops.size());
+
+        AtlasEnumeration.Fcp security = AtlasEnumeration.parseFci(hex(
+                "851704040210011F10000000010000000000000000000000009000"), 0x3F04);
+        assertEquals(16, security.recordLength);
+        assertEquals(1, security.recordCount);
+    }
+
+    @Test
     public void fallbackPlanProbesBinaryThenRecords() {
         AtlasEnumeration.Plan plan = AtlasEnumeration.planFallbackProbe(3);
         assertEquals(4, plan.ops.size());
