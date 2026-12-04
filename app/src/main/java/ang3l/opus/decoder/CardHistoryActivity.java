@@ -15,6 +15,8 @@ import android.nfc.tech.MifareUltralight;
 import android.nfc.tech.NfcA;
 import android.nfc.tech.NfcB;
 import android.os.Bundle;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
@@ -53,6 +55,14 @@ public class CardHistoryActivity extends AppCompatActivity {
     private boolean scanning = false;
     private android.app.AlertDialog scanDialog;
     private androidx.activity.result.ActivityResultLauncher<String> saveJsonLauncher;
+    private EditText searchInput;
+    private Button sortButton;
+    private Button groupButton;
+    private int sortMode = CardDatabase.SORT_RECENT;
+    private boolean groupByUid = false;
+    private final android.os.Handler searchHandler =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable searchRunnable = this::refreshList;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -85,6 +95,25 @@ public class CardHistoryActivity extends AppCompatActivity {
         Button exportAllButton = findViewById(R.id.exportAllButton);
         exportAllButton.setOnClickListener(v -> showExportAllDialog());
 
+        searchInput = findViewById(R.id.searchInput);
+        sortButton = findViewById(R.id.sortButton);
+        groupButton = findViewById(R.id.groupButton);
+        searchInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                searchHandler.removeCallbacks(searchRunnable);
+                searchHandler.postDelayed(searchRunnable, 250);
+            }
+        });
+        sortButton.setOnClickListener(v -> showSortDialog());
+        groupButton.setOnClickListener(v -> {
+            groupByUid = !groupByUid;
+            updateControls();
+            refreshList();
+        });
+        updateControls();
+
         cardList.setOnItemClickListener((parent, view, position, id) -> {
             CardDatabase.CardEntry entry = (CardDatabase.CardEntry) adapter.getItem(position);
             openCard(entry);
@@ -99,8 +128,16 @@ public class CardHistoryActivity extends AppCompatActivity {
         refreshList();
     }
 
+    @Override
+    protected void onDestroy() {
+        searchHandler.removeCallbacks(searchRunnable);
+        super.onDestroy();
+    }
+
     private void refreshList() {
-        List<CardDatabase.CardEntry> cards = db.getRecentCards(100);
+        String query = searchInput == null ? "" : searchInput.getText().toString();
+        List<CardDatabase.CardEntry> cards =
+                db.queryCards(query, sortMode, groupByUid);
         if (adapter == null) {
             adapter = new CardAdapter(cards);
             cardList.setAdapter(adapter);
@@ -108,9 +145,73 @@ public class CardHistoryActivity extends AppCompatActivity {
             adapter.replaceData(cards);
         }
 
-        emptyText.setVisibility(cards.isEmpty() ? View.VISIBLE : View.GONE);
-        cardList.setVisibility(cards.isEmpty() ? View.GONE : View.VISIBLE);
-        cardCount.setText(cards.size() + " card" + (cards.size() != 1 ? "s" : ""));
+        boolean empty = cards.isEmpty();
+        emptyText.setVisibility(empty ? View.VISIBLE : View.GONE);
+        cardList.setVisibility(empty ? View.GONE : View.VISIBLE);
+        if (empty) {
+            emptyText.setText(query.trim().isEmpty()
+                    ? "No cards scanned yet.\nTap the button above to scan your first card."
+                    : "No cards match \"" + query.trim() + "\".");
+        }
+        if (groupByUid) {
+            int totalScans = 0;
+            for (CardDatabase.CardEntry entry : cards) totalScans += entry.scanCount;
+            cardCount.setText(cards.size() + " card" + (cards.size() != 1 ? "s" : "")
+                    + " · " + totalScans + " scan" + (totalScans != 1 ? "s" : ""));
+        } else {
+            cardCount.setText(cards.size() + " scan" + (cards.size() != 1 ? "s" : ""));
+        }
+    }
+
+    private void updateControls() {
+        if (sortButton != null) sortButton.setText("Sort: " + sortLabel(sortMode));
+        if (groupButton != null) groupButton.setText(groupByUid ? "Group: Serial" : "Group: Off");
+    }
+
+    private static String sortLabel(int mode) {
+        switch (mode) {
+            case CardDatabase.SORT_OLDEST: return "Oldest";
+            case CardDatabase.SORT_NAME: return "Name";
+            case CardDatabase.SORT_SCANS: return "Most scans";
+            case CardDatabase.SORT_RECENT:
+            default: return "Recent";
+        }
+    }
+
+    private static int sortIndex(int mode) {
+        switch (mode) {
+            case CardDatabase.SORT_OLDEST: return 1;
+            case CardDatabase.SORT_NAME: return 2;
+            case CardDatabase.SORT_SCANS: return 3;
+            case CardDatabase.SORT_RECENT:
+            default: return 0;
+        }
+    }
+
+    /** Short display form of a stored serial ("OPUS:04A1B2C3" -> "04A1B2C3"). */
+    private static String shortSerial(String uid) {
+        int colon = uid.indexOf(':');
+        String hex = colon >= 0 ? uid.substring(colon + 1) : uid;
+        return hex.length() > 8 ? hex.substring(0, 8) + "…" : hex;
+    }
+
+    private void showSortDialog() {
+        String[] labels = {"Recent first", "Oldest first", "Name (A-Z)", "Most scans"};
+        int[] modes = {
+                CardDatabase.SORT_RECENT,
+                CardDatabase.SORT_OLDEST,
+                CardDatabase.SORT_NAME,
+                CardDatabase.SORT_SCANS
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("Sort cards")
+                .setSingleChoiceItems(labels, sortIndex(sortMode), (dialog, which) -> {
+                    sortMode = modes[which];
+                    updateControls();
+                    refreshList();
+                    dialog.dismiss();
+                })
+                .show();
     }
 
     private void startScan(boolean fullEnumeration) {
@@ -279,7 +380,8 @@ public class CardHistoryActivity extends AppCompatActivity {
     }
 
     private void showExportAllDialog() {
-        List<CardDatabase.CardEntry> cards = db.getRecentCards(100);
+        List<CardDatabase.CardEntry> cards =
+                db.queryCards("", CardDatabase.SORT_RECENT, false);
         if (cards.isEmpty()) {
             Toast.makeText(this, "No cards to export", Toast.LENGTH_SHORT).show();
             return;
@@ -380,11 +482,16 @@ public class CardHistoryActivity extends AppCompatActivity {
             // Card name
             name.setText(entry.getDisplayName());
 
-            // Detail line: type + date + operator
+            // Detail line: type + scan count + date + serial/operator
             StringBuilder sb = new StringBuilder();
             sb.append(entry.cardType);
+            if (groupByUid && entry.scanCount > 1) {
+                sb.append(" · ").append(entry.scanCount).append(" scans");
+            }
             sb.append(" · ").append(sdf.format(new Date(entry.scanTime)));
-            if (entry.operatorId != 0) {
+            if (entry.uid != null && !entry.uid.isEmpty()) {
+                sb.append(" · ").append(shortSerial(entry.uid));
+            } else if (entry.operatorId != 0) {
                 sb.append(" · Op ").append(entry.operatorId);
             }
             detail.setText(sb.toString());
@@ -405,6 +512,9 @@ public class CardHistoryActivity extends AppCompatActivity {
         popup.getMenu().add(0, 4, 0, "Duplicate");
         popup.getMenu().add(0, 5, 0, "Delete");
         popup.getMenu().add(0, 6, 0, "Compare");
+        if (groupByUid && entry.uid != null && !entry.uid.isEmpty()) {
+            popup.getMenu().add(0, 7, 0, "Show scans (" + entry.scanCount + ")");
+        }
 
         popup.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
@@ -428,6 +538,9 @@ public class CardHistoryActivity extends AppCompatActivity {
                 case 6: // Compare
                     showCompareDialog(entry);
                     return true;
+                case 7: // Show scans of this serial
+                    showScansDialog(entry);
+                    return true;
             }
             return false;
         });
@@ -446,7 +559,7 @@ public class CardHistoryActivity extends AppCompatActivity {
         builder.setPositiveButton("Rename", (dialog, which) -> {
             String newName = input.getText().toString().trim();
             if (!newName.isEmpty()) {
-                db.renameCard(entry.id, newName);
+                db.renameCardOrGroup(entry, newName);
                 refreshList();
             }
         });
@@ -455,15 +568,34 @@ public class CardHistoryActivity extends AppCompatActivity {
     }
 
     private void deleteCardDialog(CardDatabase.CardEntry entry) {
+        boolean group = groupByUid && entry.uid != null && !entry.uid.isEmpty() && entry.scanCount > 1;
         AlertDialog.Builder builder = new AlertDialog.Builder(this);
         builder.setTitle("Delete Card");
-        builder.setMessage("Delete \"" + entry.getDisplayName() + "\"?");
+        builder.setMessage(group
+                ? "Delete \"" + entry.getDisplayName() + "\" and all " + entry.scanCount + " scans?"
+                : "Delete \"" + entry.getDisplayName() + "\"?");
         builder.setPositiveButton("Delete", (dialog, which) -> {
-            db.deleteCard(entry.id);
+            db.deleteCardOrGroup(entry);
             refreshList();
         });
         builder.setNegativeButton("Cancel", null);
         builder.show();
+    }
+
+    private void showScansDialog(CardDatabase.CardEntry entry) {
+        List<CardDatabase.CardEntry> scans = db.getScansForUid(entry.uid);
+        if (scans.isEmpty()) return;
+        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US);
+        String[] labels = new String[scans.size()];
+        for (int i = 0; i < scans.size(); i++) {
+            CardDatabase.CardEntry scan = scans.get(i);
+            labels[i] = sdf.format(new Date(scan.scanTime)) + "  ·  " + scan.getDisplayName();
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(entry.getDisplayName() + " — " + scans.size() + " scans")
+                .setItems(labels, (dialog, which) -> openCard(scans.get(which)))
+                .setNegativeButton("Close", null)
+                .show();
     }
 
     private void exportCardJson(CardDatabase.CardEntry entry) {
