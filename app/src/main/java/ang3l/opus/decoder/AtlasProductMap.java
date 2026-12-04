@@ -234,6 +234,18 @@ public final class AtlasProductMap {
         return lookup(operatorId, code, null, null, null);
     }
 
+    /** True when {@code name} is a product name known to the catalog. */
+    public boolean knowsProductName(String name) {
+        if (name == null || name.isEmpty()) return false;
+        for (Entry entry : mapped.values()) {
+            if (entry.name != null && entry.name.equals(name)) return true;
+        }
+        for (Entry entry : unmapped.values()) {
+            if (entry.name != null && entry.name.equals(name)) return true;
+        }
+        return false;
+    }
+
     /**
      * Operator-first lookup, global fallback, then an unambiguous ARTM
      * zone/type/price match.  The ARTM branch is only tried when the product

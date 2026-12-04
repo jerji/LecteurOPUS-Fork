@@ -131,6 +131,7 @@ public class CardHistoryActivity extends AppCompatActivity {
 
     private static final String PREFS = "app_state";
     private static final String KEY_LAST_REDECODE_VERSION = "last_redecode_version";
+    private static final String KEY_LAST_REDECODE_SCHEMA = "last_redecode_schema";
 
     /**
      * Re-decodes stored cards once after an app update, so improved product
@@ -139,9 +140,13 @@ public class CardHistoryActivity extends AppCompatActivity {
      */
     private void maybeRedeodeAfterUpdate() {
         final int version = BuildConfig.VERSION_CODE;
+        final int schema = CardDatabase.SCHEMA_VERSION;
         final android.content.SharedPreferences prefs =
                 getSharedPreferences(PREFS, MODE_PRIVATE);
-        if (prefs.getInt(KEY_LAST_REDECODE_VERSION, 0) == version) return;
+        if (prefs.getInt(KEY_LAST_REDECODE_VERSION, 0) == version
+                && prefs.getInt(KEY_LAST_REDECODE_SCHEMA, 0) == schema) {
+            return;
+        }
 
         new Thread(() -> {
             int updated = 0;
@@ -150,7 +155,10 @@ public class CardHistoryActivity extends AppCompatActivity {
             } catch (Exception e) {
                 FileLog.e(TAG, "redecodeAll failed: " + e.getMessage(), e);
             }
-            prefs.edit().putInt(KEY_LAST_REDECODE_VERSION, version).apply();
+            prefs.edit()
+                    .putInt(KEY_LAST_REDECODE_VERSION, version)
+                    .putInt(KEY_LAST_REDECODE_SCHEMA, schema)
+                    .apply();
             final int count = updated;
             runOnUiThread(() -> {
                 if (count > 0) {
@@ -303,6 +311,7 @@ public class CardHistoryActivity extends AppCompatActivity {
             intent.putExtra("Card", card);
             intent.putExtra("entryId", entry.id);
             intent.putExtra("entryName", entry.getDisplayName());
+            intent.putExtra("entryUid", entry.uid);
             startActivity(intent);
         } catch (Exception e) {
             FileLog.e(TAG, "openCard error: " + e.getMessage(), e);
@@ -464,9 +473,12 @@ public class CardHistoryActivity extends AppCompatActivity {
                 Card card = cardFromEntry(entry);
                 if (card != null) {
                     org.json.JSONObject obj = new org.json.JSONObject(card.rawJson());
-                    // Include the custom display name and original scan time
+                    // Include the card name (label) and original scan time.
                     String name = entry.getDisplayName();
                     if (name != null) obj.put("name", name);
+                    if (entry.label != null && !entry.label.isEmpty()) {
+                        obj.put("label", entry.label);
+                    }
                     obj.put("scanTime", entry.scanTime);
                     arr.put(obj);
                 }
@@ -524,9 +536,12 @@ public class CardHistoryActivity extends AppCompatActivity {
             // Card name
             name.setText(entry.getDisplayName());
 
-            // Detail line: type + scan count + date + serial/operator
+            // Detail line: type + product summary + scan count + date + serial
             StringBuilder sb = new StringBuilder();
             sb.append(entry.cardType);
+            if (entry.productSummary != null && !entry.productSummary.isEmpty()) {
+                sb.append(" · ").append(entry.productSummary);
+            }
             if (groupByUid && entry.scanCount > 1) {
                 sb.append(" · ").append(entry.scanCount).append(" scans");
             }

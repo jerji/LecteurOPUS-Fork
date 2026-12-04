@@ -82,11 +82,9 @@ public class CardActivity extends AppCompatActivity {
                     setTitle("OPUS Card");
                     break;
                 case OCCASIONNELLE:
-                    String cn = m_Card.getContract().get(0).getProductName();
-                    if (cn.equals("Unknown (code 0000)") && m_Card.getProductCode() != 0) {
-                        cn = String.format("Unknown (code %04X)", m_Card.getProductCode());
-                    }
-                    setTitle(cn);
+                    // The card is a container; the product name is shown in
+                    // the card body, not used as the card's title.
+                    setTitle("Occasional card");
                     break;
                 default:
                     setTitle("Card");
@@ -639,8 +637,12 @@ public class CardActivity extends AppCompatActivity {
             if (!newName.isEmpty()) {
                 setTitle(newName);
                 getIntent().putExtra("entryName", newName);
-                if (entryId >= 0) {
-                    CardDatabase.getInstance(this).renameCard(entryId, newName);
+                CardDatabase db = CardDatabase.getInstance(this);
+                String uid = getIntent().getStringExtra("entryUid");
+                if (uid != null && !uid.isEmpty()) {
+                    db.renameUidGroup(uid, newName);
+                } else if (entryId >= 0) {
+                    db.renameCard(entryId, newName);
                 }
             }
         });

@@ -112,7 +112,7 @@
         android:layout_marginRight="12dp"
         android:layout_marginBottom="4dp"
         android:background="@color/surface"
-        android:hint="Search name, serial, type or code"
+        android:hint="Search name, product, serial or code"
         android:inputType="text"
         android:maxLines="1"
         android:paddingLeft="12dp"
