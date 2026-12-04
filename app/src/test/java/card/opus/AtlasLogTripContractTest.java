@@ -170,13 +170,24 @@ public class AtlasLogTripContractTest {
                 + "0708090A0B0C"
                 + "0003E8"
                 + "0009");
-        AtlasSv.SvLog log = AtlasSv.decodeDebitLog(fragment);
-        assertFalse(log.complete);
-        assertEquals(19, log.raw.length);
-        assertEquals(9, log.newSvtNum);
-        assertEquals(1000, log.newBalanceValue);
-        assertEquals("", log.oldLastSvHex());
-        assertTrue(log.notes.get(0).contains("truncated"));
+        // 19 bytes is a complete C debit fragment but only a partial full
+        // 29-byte EF record.  complete/truncated follow the expected length.
+        AtlasSv.SvLog fragmentLog = AtlasSv.decodeDebitLog(fragment, 19);
+        assertTrue(fragmentLog.complete);
+        assertFalse(fragmentLog.truncated);
+        assertEquals(19, fragmentLog.expectedLength);
+        assertEquals(19, fragmentLog.raw.length);
+        assertEquals(9, fragmentLog.newSvtNum);
+        assertEquals(1000, fragmentLog.newBalanceValue);
+        assertEquals("", fragmentLog.oldLastSvHex());
+        assertTrue(fragmentLog.notes.isEmpty());
+
+        AtlasSv.SvLog fullRecord = AtlasSv.decodeDebitLog(fragment);
+        assertFalse(fullRecord.complete);
+        assertTrue(fullRecord.truncated);
+        assertEquals(29, fullRecord.expectedLength);
+        assertEquals(19, fullRecord.raw.length);
+        assertTrue(fullRecord.notes.get(0).contains("truncated"));
     }
 
     @Test
@@ -188,7 +199,9 @@ public class AtlasLogTripContractTest {
         assertEquals(1, get.svLogs.size());
         AtlasSv.SvLog log = get.svLogs.get(0);
         assertEquals("reload", log.kind);
-        assertFalse(log.complete);
+        assertTrue(log.complete);
+        assertFalse(log.truncated);
+        assertEquals(22, log.expectedLength);
         assertEquals(22, log.raw.length);
         assertEquals(7, log.newSvtNum);
         assertEquals(1000, log.newBalanceValue);
@@ -207,14 +220,25 @@ public class AtlasLogTripContractTest {
                 + "060708090A0B0C0D" + "0E0F1011" + "0007");
         byte[] debit = hex("0064" + "010203040506" + "0708090A0B0C"
                 + "0002BC" + "0008");
-        AtlasSv.SvGet get = AtlasSv.decodeGet(concat(concat(header, reload), debit),
-                true, 0x09);
-        assertEquals(2, get.svLogs.size());
-        assertEquals("reload", get.svLogs.get(0).kind);
-        assertEquals("debit", get.svLogs.get(1).kind);
-        assertFalse(get.svLogs.get(0).complete);
-        assertFalse(get.svLogs.get(1).complete);
-        assertEquals(700, get.svLogs.get(1).newBalanceValue);
+
+        for (int p2 : new int[]{0x07, 0x09}) {
+            AtlasSv.SvGet get = AtlasSv.decodeGet(
+                    concat(concat(header, reload), debit), true, p2);
+            assertEquals(2, get.svLogs.size());
+            assertEquals("reload", get.svLogs.get(0).kind);
+            assertEquals("debit", get.svLogs.get(1).kind);
+            assertTrue("P2=0x" + Integer.toHexString(p2) + " reload complete",
+                    get.svLogs.get(0).complete);
+            assertTrue("P2=0x" + Integer.toHexString(p2) + " debit complete",
+                    get.svLogs.get(1).complete);
+            assertFalse(get.svLogs.get(0).truncated);
+            assertFalse(get.svLogs.get(1).truncated);
+            assertEquals(22, get.svLogs.get(0).expectedLength);
+            assertEquals(19, get.svLogs.get(1).expectedLength);
+            assertEquals(22, get.svLogs.get(0).raw.length);
+            assertEquals(19, get.svLogs.get(1).raw.length);
+            assertEquals(700, get.svLogs.get(1).newBalanceValue);
+        }
     }
 
     // ------------------------------------------------------------------

@@ -34,13 +34,26 @@ public final class AtlasSv {
     }
 
     /**
-     * A 29-byte reload/debit log record (or a truncated SVGet fragment of
-     * one).  Field offsets come from docs/atlas/04-stored-value.md §6/§7.
+     * A reload/debit log record or an SVGet response fragment of one.  Field
+     * offsets come from docs/atlas/04-stored-value.md §6/§7.
+     *
+     * <p>{@link #complete} means the expected bytes for this fragment/profile
+     * are present, not necessarily that a full 29-byte EF record was read.
+     * The C card deliberately copies only 22 bytes of the reload log and
+     * 19 bytes of the debit log into an SVGet response; those fragments are
+     * complete for their profile.  {@link #expectedLength} records the length
+     * that was expected and {@link #truncated} is the inverse of
+     * {@link #complete}.  Fields past the copied fragment (for example
+     * {@code oldLastSv}/{@code check} on a 22-byte reload fragment) stay empty
+     * rather than being invented.
      */
     public static final class SvLog {
         public String kind = "unknown"; // reload / debit / unknown
         public byte[] raw;
         public boolean complete;
+        public boolean truncated;
+        /** Expected bytes for the profile: 29 full record, 22 reload copy, 19 debit copy. */
+        public int expectedLength;
         public byte[] transactionRef;
         public byte[] transactionData;
         public byte[] newBalance;
@@ -116,15 +129,22 @@ public final class AtlasSv {
     // SV log records (reload / debit)
     // ------------------------------------------------------------------
 
-    /**
-     * Decode a complete (or truncated) 29-byte reload log.
-     * Layout: docs/atlas/04-stored-value.md §7.4.
-     */
+    /** Full 29-byte reload EF record. */
     public static SvLog decodeReloadLog(byte[] data) {
+        return decodeReloadLog(data, RELOAD_LOG_FULL);
+    }
+
+    /**
+     * Decode a reload log record or the shorter SVGet reload fragment.
+     *
+     * @param expectedLength 29 for a full EF record, 22 for the C SVGet
+     *                       reload copy; pass the profile length so
+     *                       {@code complete} is not misread as truncation.
+     */
+    public static SvLog decodeReloadLog(byte[] data, int expectedLength) {
         SvLog log = new SvLog();
         log.kind = "reload";
         log.raw = data == null ? new byte[0] : data;
-        log.complete = log.raw.length >= 29;
         log.transactionRef = slice(log.raw, 0, 5);
         log.newBalance = slice(log.raw, 5, 8);
         log.newBalanceValue = amountValue(log.newBalance);
@@ -137,19 +157,26 @@ public final class AtlasSv {
         }
         log.oldLastSv = slice(log.raw, 22, 28);
         log.check = slice(log.raw, 28, 29);
-        noteTruncation(log, 29);
+        setCompleteness(log, expectedLength);
         return log;
     }
 
-    /**
-     * Decode a complete (or truncated) 29-byte debit log.
-     * Layout: docs/atlas/04-stored-value.md §7.3.
-     */
+    /** Full 29-byte debit EF record. */
     public static SvLog decodeDebitLog(byte[] data) {
+        return decodeDebitLog(data, DEBIT_LOG_FULL);
+    }
+
+    /**
+     * Decode a debit log record or the shorter SVGet debit fragment.
+     *
+     * @param expectedLength 29 for a full EF record, 19 for the C SVGet debit
+     *                       copy; pass the profile length so {@code complete}
+     *                       is not misread as truncation.
+     */
+    public static SvLog decodeDebitLog(byte[] data, int expectedLength) {
         SvLog log = new SvLog();
         log.kind = "debit";
         log.raw = data == null ? new byte[0] : data;
-        log.complete = log.raw.length >= 29;
         log.transactionRef = slice(log.raw, 0, 8);
         log.transactionData = slice(log.raw, 8, 14);
         log.amountValue = amountValue16(slice(log.raw, 0, 2));
@@ -160,17 +187,27 @@ public final class AtlasSv {
         }
         log.oldLastSv = slice(log.raw, 19, 25);
         log.check = slice(log.raw, 25, 29);
-        noteTruncation(log, 29);
+        setCompleteness(log, expectedLength);
         return log;
     }
+
+    private static final int RELOAD_LOG_FULL = 29;
+    private static final int DEBIT_LOG_FULL = 29;
+    /** C SVGet copies only these many bytes of each log into the response. */
+    private static final int RELOAD_LOG_COPY = 22;
+    private static final int DEBIT_LOG_COPY = 19;
 
     /**
      * Decode the trailing SVGet bytes according to the P2 profile.
      *
-     * <p>From docs/atlas/04-stored-value.md §5.2: the reload log is read as
-     * 25 bytes but only 22 are copied into the response, so a following debit
-     * fragment starts at offset 22 (not 29).  v1 P2=9 starts after a 3-byte
-     * gap.  When P2 is unknown, the parser tries the v2 reload+debit shape.
+     * <p>From docs/atlas/04-stored-value.md §5.2 and
+     * {@code include/atlas_sv_constants.h}: the reload log is read from the EF
+     * but only 22 bytes are copied into the response
+     * ({@code SV_GET_RELOAD_LOG_COPY}), and the debit copy is 19 bytes
+     * ({@code SV_GET_DEBIT_LOG_LEN}).  A following debit fragment therefore
+     * starts at offset 22, not 29, in both P2=7 and P2=9 v2 responses.  v1
+     * P2=9 starts after a 3-byte gap.  When P2 is unknown, the parser tries
+     * the v2 reload+debit shape.
      */
     public static List<SvLog> decodeLogs(byte[] trailing, int p2, boolean v2) {
         List<SvLog> out = new ArrayList<>();
@@ -178,52 +215,60 @@ public final class AtlasSv {
         if (data.length == 0) return out;
 
         if (p2 == 0x07) {
-            int off;
-            if (data.length >= 29) {
-                out.add(decodeReloadLog(slice(data, 0, 29)));
-                off = 29;
-            } else {
-                off = Math.min(22, data.length);
-                out.add(decodeReloadLog(slice(data, 0, off)));
-            }
-            if (v2 && data.length > off) {
-                out.add(decodeDebitLog(slice(data, off, data.length)));
+            // C always copies 22 reload bytes, even for the v2 profile where
+            // a 19-byte debit fragment follows at offset 22.
+            int reloadLen = Math.min(RELOAD_LOG_COPY, data.length);
+            out.add(decodeReloadLog(slice(data, 0, reloadLen), RELOAD_LOG_COPY));
+            if (v2 && data.length > RELOAD_LOG_COPY) {
+                out.add(decodeDebitLog(
+                        slice(data, RELOAD_LOG_COPY, data.length), DEBIT_LOG_COPY));
             }
         } else if (p2 == 0x09) {
             if (v2) {
-                if (data.length >= 22) {
-                    out.add(decodeReloadLog(slice(data, 0, 22)));
-                    if (data.length > 22) {
-                        out.add(decodeDebitLog(slice(data, 22, data.length)));
+                if (data.length >= RELOAD_LOG_COPY) {
+                    out.add(decodeReloadLog(
+                            slice(data, 0, RELOAD_LOG_COPY), RELOAD_LOG_COPY));
+                    if (data.length > RELOAD_LOG_COPY) {
+                        out.add(decodeDebitLog(
+                                slice(data, RELOAD_LOG_COPY, data.length),
+                                DEBIT_LOG_COPY));
                     }
                 } else {
                     // A debit-only v2 response (no reload fragment).
-                    out.add(decodeDebitLog(data));
+                    out.add(decodeDebitLog(data, DEBIT_LOG_COPY));
                 }
             } else {
-                int off = data.length >= 22 ? 3 : 0;
-                out.add(decodeDebitLog(slice(data, off, data.length)));
+                int off = data.length >= RELOAD_LOG_COPY ? 3 : 0;
+                out.add(decodeDebitLog(slice(data, off, data.length),
+                        DEBIT_LOG_COPY));
             }
         } else {
             // Unknown P2: the SVGet probe used by the app is v2 debit
             // (P2=9), so try the reload fragment first, then a debit
-            // fragment.  A complete 29-byte record is decoded as a debit
-            // log because that is the probe used by CardReader.
-            if (data.length >= 22) {
-                out.add(decodeReloadLog(slice(data, 0, 22)));
-                if (data.length > 22) {
-                    out.add(decodeDebitLog(slice(data, 22, data.length)));
+            // fragment.  A 29-byte EF record is decoded as a debit log
+            // because that is the probe used by CardReader.
+            if (data.length >= RELOAD_LOG_COPY) {
+                out.add(decodeReloadLog(
+                        slice(data, 0, RELOAD_LOG_COPY), RELOAD_LOG_COPY));
+                if (data.length > RELOAD_LOG_COPY) {
+                    out.add(decodeDebitLog(
+                            slice(data, RELOAD_LOG_COPY, data.length),
+                            DEBIT_LOG_COPY));
                 }
             } else {
-                out.add(decodeDebitLog(data));
+                out.add(decodeDebitLog(data, DEBIT_LOG_COPY));
             }
         }
         return out;
     }
 
-    private static void noteTruncation(SvLog log, int expected) {
-        if (log.raw.length < expected) {
-            log.notes.add("truncated: " + log.raw.length + " of " + expected + " bytes");
+    private static void setCompleteness(SvLog log, int expected) {
+        log.expectedLength = expected;
+        log.truncated = log.raw.length < expected;
+        log.complete = !log.truncated;
+        if (log.truncated) {
+            log.notes.add("truncated: " + log.raw.length + " of "
+                    + expected + " bytes for this " + log.kind + " fragment");
         }
     }
 

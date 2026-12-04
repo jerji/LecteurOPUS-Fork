@@ -306,6 +306,8 @@ public class HostImageCrossCheckTest {
 
         assertEquals("reload", reloadLog.kind);
         assertTrue(reloadLog.complete);
+        assertFalse(reloadLog.truncated);
+        assertEquals(29, reloadLog.expectedLength);
         assertEquals("5356205245", reloadLog.transactionRefHex()); // "SV RE"
         assertEquals("4C4F41", reloadLog.newBalanceHex());         // "LOA"
         assertEquals(0x4C4F41, reloadLog.newBalanceValue);
@@ -313,22 +315,27 @@ public class HostImageCrossCheckTest {
 
         assertEquals("debit", debitLog.kind);
         assertTrue(debitLog.complete);
+        assertFalse(debitLog.truncated);
+        assertEquals(29, debitLog.expectedLength);
         assertEquals("5356204445424954", debitLog.transactionRefHex()); // "SV DEBIT"
         assertEquals(0x5356, debitLog.amountValue);                     // "SV"
         assertEquals("454331", debitLog.newBalanceHex());               // "EC1"
         assertEquals(0x454331, debitLog.newBalanceValue);
 
         // C SVGet only copies 22 bytes of EF 0x14 and 19 bytes of EF 0x15.
-        // Java decodes those slices but marks them incomplete because a full
-        // 29-byte record was not supplied.  That is a response-fragment
-        // semantic gap, not a field-offset drift.
+        // Those are complete for their response profile even though they are
+        // shorter than the 29-byte EF record.
         AtlasSv.SvLog reloadCopy = AtlasSv.decodeReloadLog(
-                Arrays.copyOfRange(reload, 0, 22));
+                Arrays.copyOfRange(reload, 0, 22), 22);
         AtlasSv.SvLog debitCopy = AtlasSv.decodeDebitLog(
-                Arrays.copyOfRange(debit, 0, 19));
-        assertFalse(reloadCopy.complete);
+                Arrays.copyOfRange(debit, 0, 19), 19);
+        assertTrue(reloadCopy.complete);
+        assertFalse(reloadCopy.truncated);
+        assertEquals(22, reloadCopy.expectedLength);
         assertEquals(22, reloadCopy.raw.length);
-        assertFalse(debitCopy.complete);
+        assertTrue(debitCopy.complete);
+        assertFalse(debitCopy.truncated);
+        assertEquals(19, debitCopy.expectedLength);
         assertEquals(19, debitCopy.raw.length);
 
         System.out.println("SYNTHETIC log 0x14: Java sees " + reloadLog.kind
@@ -340,9 +347,9 @@ public class HostImageCrossCheckTest {
                 + " ref=" + debitLog.transactionRefHex()
                 + " (placeholder)");
         System.out.println("C-served fragments: reload=" + reloadCopy.raw.length
-                + "/29 complete=" + reloadCopy.complete
+                + "/" + reloadCopy.expectedLength + " complete=" + reloadCopy.complete
                 + ", debit=" + debitCopy.raw.length
-                + "/29 complete=" + debitCopy.complete);
+                + "/" + debitCopy.expectedLength + " complete=" + debitCopy.complete);
     }
 
     @Test
@@ -371,77 +378,60 @@ public class HostImageCrossCheckTest {
         assertEquals("debit", v1.svLogs.get(0).kind);
         assertArrayEquals("v1 debit log is C's 19-byte EF 0x15 copy",
                 Arrays.copyOfRange(debit, 0, 19), v1.svLogs.get(0).raw);
-        assertFalse("Java marks the 19-byte C fragment incomplete",
+        assertTrue("19-byte C fragment is complete for its profile",
                 v1.svLogs.get(0).complete);
+        assertFalse(v1.svLogs.get(0).truncated);
+        assertEquals(19, v1.svLogs.get(0).expectedLength);
 
-        AtlasSv.SvGet v2Debit = AtlasSv.decodeGet(v2ReloadAndDebit, true, 0x09);
-        assertEquals(0x21, v2Debit.kvc);
-        assertEquals(0, v2Debit.svtNum);
-        assertEquals("000000000000", AtlasCatalog.hex(v2Debit.lastSv));
-        assertEquals("51FF4AEC29CDBAAB", AtlasCatalog.hex(v2Debit.challenge));
-        assertEquals(0, v2Debit.balanceValue);
-        assertEquals(2, v2Debit.svLogs.size());
-        assertEquals("reload", v2Debit.svLogs.get(0).kind);
-        assertArrayEquals("C v2 reload copy is 22 bytes of EF 0x14",
-                Arrays.copyOfRange(reload, 0, 22), v2Debit.svLogs.get(0).raw);
-        assertEquals("debit", v2Debit.svLogs.get(1).kind);
-        assertArrayEquals("C v2 debit copy is 19 bytes of EF 0x15",
-                Arrays.copyOfRange(debit, 0, 19), v2Debit.svLogs.get(1).raw);
-
-        // C/Java drift: for P2=0x07 (reload profile) Java's decodeLogs()
-        // consumes 29 bytes for the reload log, but C copies only 22 bytes
-        // and starts the debit fragment at logs[22].  The evidence is that
-        // Java's reload log is C's 22-byte reload copy followed by the first
-        // 7 bytes of the debit log, and its debit log is only 12 bytes.
-        AtlasSv.SvGet v2Reload = AtlasSv.decodeGet(v2ReloadAndDebit, true, 0x07);
-        assertEquals(2, v2Reload.svLogs.size());
-        AtlasSv.SvLog javaReload = v2Reload.svLogs.get(0);
-        AtlasSv.SvLog javaDebit = v2Reload.svLogs.get(1);
-        assertEquals("known Java split for P2=0x07", 29, javaReload.raw.length);
-        assertEquals("known Java split for P2=0x07", 12, javaDebit.raw.length);
-        assertArrayEquals("first 22 bytes still match C reload copy",
-                Arrays.copyOfRange(reload, 0, 22),
-                Arrays.copyOfRange(javaReload.raw, 0, 22));
-        assertArrayEquals("Java appended 7 bytes of the debit log to reload",
-                Arrays.copyOfRange(debit, 0, 7),
-                Arrays.copyOfRange(javaReload.raw, 22, 29));
-        assertArrayEquals("remaining 12 bytes become the debit log",
-                Arrays.copyOfRange(debit, 7, 19), javaDebit.raw);
-        assertFalse(javaDebit.complete);
-
-        System.out.println("DRIFT SVGet v2 P2=0x07: C copies reload=22 + "
-                + "debit=19; Java decoded reload=" + javaReload.raw.length
-                + " + debit=" + javaDebit.raw.length + " (cut at 29)");
+        for (int p2 : new int[]{0x07, 0x09}) {
+            AtlasSv.SvGet v2 = AtlasSv.decodeGet(v2ReloadAndDebit, true, p2);
+            String where = "P2=0x" + Integer.toHexString(p2);
+            assertEquals(0x21, v2.kvc);
+            assertEquals(0, v2.svtNum);
+            assertEquals("000000000000", AtlasCatalog.hex(v2.lastSv));
+            assertEquals("51FF4AEC29CDBAAB", AtlasCatalog.hex(v2.challenge));
+            assertEquals(0, v2.balanceValue);
+            assertEquals(2, v2.svLogs.size());
+            assertEquals("reload", v2.svLogs.get(0).kind);
+            assertArrayEquals(where + " C v2 reload copy is 22 bytes of EF 0x14",
+                    Arrays.copyOfRange(reload, 0, 22), v2.svLogs.get(0).raw);
+            assertEquals("debit", v2.svLogs.get(1).kind);
+            assertArrayEquals(where + " C v2 debit copy is 19 bytes of EF 0x15",
+                    Arrays.copyOfRange(debit, 0, 19), v2.svLogs.get(1).raw);
+            assertTrue(where + " reload fragment complete",
+                    v2.svLogs.get(0).complete);
+            assertTrue(where + " debit fragment complete",
+                    v2.svLogs.get(1).complete);
+            assertFalse(v2.svLogs.get(0).truncated);
+            assertFalse(v2.svLogs.get(1).truncated);
+            assertEquals(22, v2.svLogs.get(0).expectedLength);
+            assertEquals(19, v2.svLogs.get(1).expectedLength);
+        }
     }
 
     @Test
-    public void svGetV2ReloadSplitIs22And19InCBut29And12InJava() {
-        // A self-contained characterisation of the drift.  The v2 reload
-        // response has 41 log bytes: 22 reload copy + 19 debit copy.  P2=9
-        // (and the unknown-P2 path) already split at 22; P2=7 splits at 29.
+    public void svGetV2ReloadSplitsAt22And19ForBothProfiles() {
+        // The v2 reload response has 41 log bytes: 22 reload copy + 19 debit
+        // copy.  P2=7 and P2=9 must both use that C layout.
         byte[] trailing = new byte[41];
         Arrays.fill(trailing, 0, 22, (byte) 0xAA);
         Arrays.fill(trailing, 22, 41, (byte) 0xBB);
 
-        List<AtlasSv.SvLog> cShape = AtlasSv.decodeLogs(trailing, 0x09, true);
-        assertEquals(2, cShape.size());
-        assertEquals("C reload copy", 22, cShape.get(0).raw.length);
-        assertEquals("C debit copy", 19, cShape.get(1).raw.length);
-
-        List<AtlasSv.SvLog> javaShape = AtlasSv.decodeLogs(trailing, 0x07, true);
-        assertEquals(2, javaShape.size());
-        assertEquals("Java reload split (known drift)", 29,
-                javaShape.get(0).raw.length);
-        assertEquals("Java debit split (known drift)", 12,
-                javaShape.get(1).raw.length);
-        assertArrayEquals("reload keeps the first 22 bytes",
-                Arrays.copyOfRange(trailing, 0, 22),
-                Arrays.copyOfRange(javaShape.get(0).raw, 0, 22));
-        assertArrayEquals("7 debit bytes are stolen into the reload log",
-                Arrays.copyOfRange(trailing, 22, 29),
-                Arrays.copyOfRange(javaShape.get(0).raw, 22, 29));
-        assertArrayEquals("only the remaining 12 bytes reach the debit log",
-                Arrays.copyOfRange(trailing, 29, 41), javaShape.get(1).raw);
+        for (int p2 : new int[]{0x07, 0x09}) {
+            List<AtlasSv.SvLog> shape = AtlasSv.decodeLogs(trailing, p2, true);
+            String where = "P2=0x" + Integer.toHexString(p2);
+            assertEquals(2, shape.size());
+            assertEquals(where + " reload copy", 22, shape.get(0).raw.length);
+            assertEquals(where + " debit copy", 19, shape.get(1).raw.length);
+            assertTrue(where + " reload complete", shape.get(0).complete);
+            assertTrue(where + " debit complete", shape.get(1).complete);
+            assertEquals(22, shape.get(0).expectedLength);
+            assertEquals(19, shape.get(1).expectedLength);
+            assertArrayEquals(Arrays.copyOfRange(trailing, 0, 22),
+                    shape.get(0).raw);
+            assertArrayEquals(Arrays.copyOfRange(trailing, 22, 41),
+                    shape.get(1).raw);
+        }
     }
 
     // ---- helpers --------------------------------------------------------

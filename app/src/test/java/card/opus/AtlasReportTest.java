@@ -2,6 +2,7 @@ package card.opus;
 
 import org.junit.Test;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -53,6 +54,25 @@ public class AtlasReportTest {
         assertTrue(full.contains("ATLAS decoded view"));
         assertTrue(full.contains("MIFARE pages & fields"));
         assertFalse(full.contains("HCE virtual card: NO"));
+    }
+
+    @Test
+    public void normalSvFragmentsAreNotReportedAsTruncated() {
+        Card card = new Card(Card.CardType.OPUS,
+                new ArrayList<>(), new ArrayList<>(), "");
+        card.addExtraData("_sv_get_sw",
+                "9000".getBytes(StandardCharsets.US_ASCII));
+        card.addExtraData("_sv_get_mode",
+                "v2".getBytes(StandardCharsets.US_ASCII));
+        card.addExtraData("_sv_get", Utils.HexStringToByteArray(
+                "51FF4AEC29CDBAAB210000000000000000000000"
+                        + "53562052454C4F4144204C4F47205245433100000000"
+                        + "5356204445424954204C4F4720524543310000"));
+
+        String full = AtlasReport.fullReport(card);
+        assertTrue(full.contains("recent reload/debit log records"));
+        assertFalse("22/19-byte C fragments are complete for their profile",
+                full.contains("(truncated"));
     }
 
     private static String page(int index, String hex) {

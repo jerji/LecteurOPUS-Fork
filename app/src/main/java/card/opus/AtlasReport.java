@@ -1056,7 +1056,10 @@ public final class AtlasReport {
             for (int i = 0; i < get.svLogs.size(); i++) {
                 AtlasSv.SvLog log = get.svLogs.get(i);
                 sb.append("    [").append(i).append("] ").append(log.kind);
-                if (!log.complete) sb.append(" (truncated)");
+                if (log.truncated) {
+                    sb.append(" (truncated: ").append(log.raw.length).append(" of ")
+                            .append(log.expectedLength).append(" bytes)");
+                }
                 sb.append(" raw=").append(AtlasCatalog.hex(log.raw, 64)).append('\n');
                 if (log.newSvtNum >= 0) {
                     sb.append("        SVTNum: ").append(log.newSvtNum).append('\n');
@@ -1258,9 +1261,10 @@ public final class AtlasReport {
                 boolean v2 = "v2".equals(extraString(card, "_sv_get_mode"));
                 AtlasSv.SvGet get = AtlasSv.decodeGet(svData, v2, 0x09);
                 for (AtlasSv.SvLog log : get.svLogs) {
-                    if (!log.complete) {
-                        issues.add("stored value: " + log.kind + " log record is "
-                                + log.raw.length + " of 29 bytes; raw fragment kept");
+                    if (log.truncated) {
+                        issues.add("stored value: " + log.kind + " log fragment is "
+                                + log.raw.length + " of " + log.expectedLength
+                                + " expected bytes; raw fragment kept");
                     }
                 }
             }
