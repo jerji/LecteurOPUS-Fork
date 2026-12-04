@@ -78,6 +78,7 @@ public class CardHistoryActivity extends AppCompatActivity {
         db = CardDatabase.getInstance(this);
         // Initialize file logging
         FileLog.init(this);
+        maybeRedeodeAfterUpdate();
 
         cardList = findViewById(R.id.cardList);
         emptyText = findViewById(R.id.emptyText);
@@ -126,6 +127,41 @@ public class CardHistoryActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         refreshList();
+    }
+
+    private static final String PREFS = "app_state";
+    private static final String KEY_LAST_REDECODE_VERSION = "last_redecode_version";
+
+    /**
+     * Re-decodes stored cards once after an app update, so improved product
+     * names/codes and serials reach existing scans. Runs in the background and
+     * keeps the user's labels intact.
+     */
+    private void maybeRedeodeAfterUpdate() {
+        final int version = BuildConfig.VERSION_CODE;
+        final android.content.SharedPreferences prefs =
+                getSharedPreferences(PREFS, MODE_PRIVATE);
+        if (prefs.getInt(KEY_LAST_REDECODE_VERSION, 0) == version) return;
+
+        new Thread(() -> {
+            int updated = 0;
+            try {
+                updated = db.redecodeAll();
+            } catch (Exception e) {
+                FileLog.e(TAG, "redecodeAll failed: " + e.getMessage(), e);
+            }
+            prefs.edit().putInt(KEY_LAST_REDECODE_VERSION, version).apply();
+            final int count = updated;
+            runOnUiThread(() -> {
+                if (count > 0) {
+                    Toast.makeText(this,
+                            "Re-decoded " + count + " card" + (count != 1 ? "s" : "")
+                                    + " with the current decoder",
+                            Toast.LENGTH_LONG).show();
+                }
+                refreshList();
+            });
+        }, "card-redecode").start();
     }
 
     @Override
@@ -295,13 +331,7 @@ public class CardHistoryActivity extends AppCompatActivity {
                 if (clipboard.hasPrimaryClip()) {
                     CharSequence pasted = clipboard.getPrimaryClip().getItemAt(0).getText();
                     if (pasted != null) {
-                        int imported = importAll(pasted.toString());
-                        if (imported > 0) {
-                            Toast.makeText(this, imported + " card" + (imported != 1 ? "s" : "") + " imported from clipboard!", Toast.LENGTH_SHORT).show();
-                            refreshList();
-                        } else {
-                            Toast.makeText(this, "Clipboard doesn't contain valid card JSON", Toast.LENGTH_SHORT).show();
-                        }
+                        importAsync(pasted.toString(), "clipboard");
                     } else {
                         Toast.makeText(this, "Clipboard is empty", Toast.LENGTH_SHORT).show();
                     }
@@ -345,17 +375,29 @@ public class CardHistoryActivity extends AppCompatActivity {
                 reader.close();
 
                 String json = sb.toString().trim();
-                int imported = importAll(json);
-                if (imported > 0) {
-                    Toast.makeText(this, imported + " card" + (imported != 1 ? "s" : "") + " imported!", Toast.LENGTH_SHORT).show();
-                    refreshList();
-                } else {
-                    Toast.makeText(this, "Invalid JSON format", Toast.LENGTH_SHORT).show();
-                }
+                importAsync(json, "");
             } catch (Exception e) {
                 Toast.makeText(this, "Import error: " + e.getMessage(), Toast.LENGTH_SHORT).show();
             }
         }
+    }
+
+    /** Runs the import and its re-decode off the UI thread. */
+    private void importAsync(String json, String source) {
+        Toast.makeText(this, "Importing…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            int imported = importAll(json);
+            runOnUiThread(() -> {
+                if (imported > 0) {
+                    String suffix = source.isEmpty() ? "" : " from " + source;
+                    Toast.makeText(this, imported + " card" + (imported != 1 ? "s" : "")
+                            + " imported" + suffix + "!", Toast.LENGTH_SHORT).show();
+                    refreshList();
+                } else {
+                    Toast.makeText(this, "Invalid JSON format", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }, "card-import").start();
     }
 
     private int importAll(String json) {
@@ -552,7 +594,7 @@ public class CardHistoryActivity extends AppCompatActivity {
         builder.setTitle("Rename Card");
 
         final EditText input = new EditText(this);
-        input.setText(entry.productName);
+        input.setText(entry.getDisplayName());
         input.setSelectAllOnFocus(true);
         builder.setView(input);
 

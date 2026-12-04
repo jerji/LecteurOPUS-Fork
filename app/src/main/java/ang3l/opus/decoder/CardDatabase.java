@@ -17,7 +17,7 @@ import java.util.Map;
 
 public class CardDatabase extends SQLiteOpenHelper {
     private static final String DB_NAME = "card_history.db";
-    private static final int DB_VERSION = 3;
+    private static final int DB_VERSION = 4;
 
     /** Sort orders for {@link #queryCards}. */
     public static final int SORT_RECENT = 0;
@@ -31,6 +31,7 @@ public class CardDatabase extends SQLiteOpenHelper {
     private static final String COL_CARD_TYPE = "card_type";
     private static final String COL_PRODUCT_CODE = "product_code";
     private static final String COL_PRODUCT_NAME = "product_name";
+    private static final String COL_LABEL = "label";
     private static final String COL_RAW_XML = "raw_xml";
     private static final String COL_UID = "uid";
     private static final String COL_OPERATOR = "operator_id";
@@ -57,6 +58,7 @@ public class CardDatabase extends SQLiteOpenHelper {
                 COL_CARD_TYPE + " TEXT," +
                 COL_PRODUCT_CODE + " INTEGER DEFAULT 0," +
                 COL_PRODUCT_NAME + " TEXT," +
+                COL_LABEL + " TEXT," +
                 COL_RAW_XML + " TEXT," +
                 COL_UID + " TEXT," +
                 COL_OPERATOR + " INTEGER DEFAULT 0," +
@@ -80,6 +82,12 @@ public class CardDatabase extends SQLiteOpenHelper {
         // the extras blob but never copied to the uid column.
         if (oldVersion < 3) {
             backfillUids(db);
+        }
+        // Version 4 separates the user's display name (label) from the
+        // decoded product name, so re-decoding can refresh the product
+        // without overwriting a rename.
+        if (oldVersion < 4) {
+            db.execSQL("ALTER TABLE " + TABLE + " ADD COLUMN " + COL_LABEL + " TEXT");
         }
         createIndexes(db);
     }
@@ -192,6 +200,7 @@ public class CardDatabase extends SQLiteOpenHelper {
             entry.cardType = c.getString(c.getColumnIndexOrThrow(COL_CARD_TYPE));
             entry.productCode = c.getInt(c.getColumnIndexOrThrow(COL_PRODUCT_CODE));
             entry.productName = c.getString(c.getColumnIndexOrThrow(COL_PRODUCT_NAME));
+            entry.label = c.getString(c.getColumnIndexOrThrow(COL_LABEL));
             entry.rawXml = c.getString(c.getColumnIndexOrThrow(COL_RAW_XML));
             entry.uid = c.getString(c.getColumnIndexOrThrow(COL_UID));
             entry.operatorId = c.getInt(c.getColumnIndexOrThrow(COL_OPERATOR));
@@ -241,11 +250,12 @@ public class CardDatabase extends SQLiteOpenHelper {
         if (hasTerm) {
             sql.append(" WHERE (")
                     .append(COL_PRODUCT_NAME).append(" LIKE ? COLLATE NOCASE")
+                    .append(" OR ").append(COL_LABEL).append(" LIKE ? COLLATE NOCASE")
                     .append(" OR ").append(COL_UID).append(" LIKE ? COLLATE NOCASE")
                     .append(" OR ").append(COL_CARD_TYPE).append(" LIKE ? COLLATE NOCASE")
                     .append(" OR printf('%04X', ").append(COL_PRODUCT_CODE)
                     .append(") LIKE ? COLLATE NOCASE)");
-            for (int i = 0; i < 4; i++) args.add(like);
+            for (int i = 0; i < 5; i++) args.add(like);
         }
         sql.append(" ORDER BY ").append(orderBy(sort));
 
@@ -261,7 +271,7 @@ public class CardDatabase extends SQLiteOpenHelper {
             case SORT_OLDEST:
                 return "last_seen ASC, id ASC";
             case SORT_NAME:
-                return "product_name COLLATE NOCASE ASC, last_seen DESC";
+                return "COALESCE(NULLIF(label,''), product_name) COLLATE NOCASE ASC, last_seen DESC";
             case SORT_SCANS:
                 return "scan_count DESC, last_seen DESC";
             case SORT_RECENT:
@@ -290,6 +300,7 @@ public class CardDatabase extends SQLiteOpenHelper {
         entry.cardType = c.getString(c.getColumnIndexOrThrow(COL_CARD_TYPE));
         entry.productCode = c.getInt(c.getColumnIndexOrThrow(COL_PRODUCT_CODE));
         entry.productName = c.getString(c.getColumnIndexOrThrow(COL_PRODUCT_NAME));
+        entry.label = c.getString(c.getColumnIndexOrThrow(COL_LABEL));
         entry.rawXml = c.getString(c.getColumnIndexOrThrow(COL_RAW_XML));
         entry.uid = c.getString(c.getColumnIndexOrThrow(COL_UID));
         entry.operatorId = c.getInt(c.getColumnIndexOrThrow(COL_OPERATOR));
@@ -306,7 +317,7 @@ public class CardDatabase extends SQLiteOpenHelper {
     public void renameCardOrGroup(CardEntry entry, String newName) {
         if (entry.uid != null && !entry.uid.isEmpty()) {
             getWritableDatabase().execSQL(
-                    "UPDATE " + TABLE + " SET " + COL_PRODUCT_NAME + "=? WHERE " + COL_UID + "=?",
+                    "UPDATE " + TABLE + " SET " + COL_LABEL + "=? WHERE " + COL_UID + "=?",
                     new Object[]{newName, entry.uid});
         } else {
             renameCard(entry.id, newName);
@@ -326,7 +337,7 @@ public class CardDatabase extends SQLiteOpenHelper {
 
     public void renameCard(long id, String newName) {
         SQLiteDatabase db = getWritableDatabase();
-        db.execSQL("UPDATE " + TABLE + " SET " + COL_PRODUCT_NAME + "=? WHERE " + COL_ID + "=?",
+        db.execSQL("UPDATE " + TABLE + " SET " + COL_LABEL + "=? WHERE " + COL_ID + "=?",
                 new String[]{newName, String.valueOf(id)});
     }
 
@@ -338,6 +349,7 @@ public class CardDatabase extends SQLiteOpenHelper {
         String type = c.getString(c.getColumnIndexOrThrow(COL_CARD_TYPE));
         int code = c.getInt(c.getColumnIndexOrThrow(COL_PRODUCT_CODE));
         String name = c.getString(c.getColumnIndexOrThrow(COL_PRODUCT_NAME));
+        String label = c.getString(c.getColumnIndexOrThrow(COL_LABEL));
         String xml = c.getString(c.getColumnIndexOrThrow(COL_RAW_XML));
         String uid = c.getString(c.getColumnIndexOrThrow(COL_UID));
         int op = c.getInt(c.getColumnIndexOrThrow(COL_OPERATOR));
@@ -347,16 +359,18 @@ public class CardDatabase extends SQLiteOpenHelper {
         SQLiteStatement stmt = db.compileStatement(
                 "INSERT INTO " + TABLE + " (" +
                 COL_SCAN_TIME + "," + COL_CARD_TYPE + "," + COL_PRODUCT_CODE + "," +
-                COL_PRODUCT_NAME + "," + COL_RAW_XML + "," + COL_UID + "," + COL_OPERATOR +
-                "," + COL_EXTRA + ") VALUES (?,?,?,?,?,?,?,?)");
+                COL_PRODUCT_NAME + "," + COL_LABEL + "," + COL_RAW_XML + "," + COL_UID + "," +
+                COL_OPERATOR + "," + COL_EXTRA + ") VALUES (?,?,?,?,?,?,?,?,?)");
         stmt.bindLong(1, System.currentTimeMillis());
         stmt.bindString(2, type);
         stmt.bindLong(3, code);
-        stmt.bindString(4, name + " (copy)");
-        stmt.bindString(5, xml);
-        stmt.bindString(6, uid);
-        stmt.bindLong(7, op);
-        stmt.bindBlob(8, extras == null ? new byte[0] : extras);
+        stmt.bindString(4, name);
+        String copyLabel = (label == null || label.isEmpty()) ? name : label;
+        stmt.bindString(5, copyLabel + " (copy)");
+        stmt.bindString(6, xml);
+        stmt.bindString(7, uid);
+        stmt.bindLong(8, op);
+        stmt.bindBlob(9, extras == null ? new byte[0] : extras);
         long newId = stmt.executeInsert();
         stmt.close();
         return newId;
@@ -370,74 +384,249 @@ public class CardDatabase extends SQLiteOpenHelper {
     public long importFromJson(String json) {
         try {
             org.json.JSONObject obj = new org.json.JSONObject(json);
-            int productCode = 0;
-            String type = "OPUS";
+            String type = obj.optString("type", "OPUS");
             String rawXml = null;
+            boolean synthesized = false;
 
-            // Always extract productCode and type
-            String pcStr = obj.optString("productCode", "0000");
-            if (pcStr.startsWith("0x")) pcStr = pcStr.substring(2);
-            try { productCode = Integer.parseInt(pcStr, 16); } catch (Exception e) { productCode = 0; }
-            type = obj.optString("type", "OPUS");
-
-            // Use rawXml if available (full round-trip)
             if (obj.has("rawXml")) {
                 rawXml = obj.getString("rawXml");
                 // Unescape JSON string escaping
                 rawXml = rawXml.replace("\\n", "\n").replace("\\\"", "\"").replace("\\\\", "\\");
             }
-
             if (rawXml == null || rawXml.isEmpty()) {
-                // Build minimal XML from decoded fields
+                rawXml = minimalXml(type, obj);
+                synthesized = true;
+            }
 
-                StringBuilder xml = new StringBuilder();
-                String rootTag = type.equals("OCCASIONNELLE") ? "Mifare" : "Opus";
-                xml.append("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>");
-                xml.append("<").append(rootTag).append(">");
-
-                if (type.equals("OCCASIONNELLE")) {
-                    org.json.JSONArray pages = obj.optJSONArray("pages");
-                    if (pages != null) {
-                        xml.append("<Pages>");
-                        for (int i = 0; i < pages.length() && i < 16; i++) {
-                            xml.append("<List index=\"").append(i).append("\">")
-                               .append(pages.optString(i, "00000000")).append("</List>");
-                        }
-                        xml.append("</Pages>");
-                    }
+            // Re-decode the stored card with the current decoder instead of
+            // trusting the fields from the old app's export. A synthesized
+            // placeholder has no real card data, so it is not decoded.
+            Card decoded = synthesized ? null : Card.fromRawSerialize(rawXml);
+            int productCode = 0;
+            String productName = null;
+            int operatorId = 0;
+            String uid = "";
+            if (decoded != null) {
+                if (decoded.getContract() != null && !decoded.getContract().isEmpty()) {
+                    Contract contract = decoded.getContract().get(0);
+                    productCode = contract.getProductLookupCode();
+                    productName = contract.getProductName();
+                    operatorId = contract.getOperatorId();
                 } else {
-                    xml.append("<ID>0000000000000000000000000000000000000000000000000000000000000000</ID>");
-                    xml.append("<Expiration>0000000000000000000000000000000000000000000000000000000000000000</Expiration>");
+                    productCode = decoded.getProductCode();
                 }
-                xml.append("</").append(rootTag).append(">");
-                rawXml = xml.toString();
+                uid = serialFor(decoded);
+            }
+            if (productCode == 0) {
+                String pcStr = obj.optString("productCode", "0000");
+                if (pcStr.startsWith("0x")) pcStr = pcStr.substring(2);
+                try { productCode = Integer.parseInt(pcStr, 16); } catch (Exception ignored) { }
+            }
+            if (uid.isEmpty()) {
+                uid = serialFromJson(obj, type);
+            }
+
+            String jsonName = obj.optString("name", "");
+            String label = obj.optString("label", "");
+            if (label.isEmpty() && !jsonName.isEmpty() && !jsonName.equals(productName)) {
+                label = jsonName;
+            }
+            if (productName == null || productName.isEmpty()) {
+                productName = jsonName.isEmpty()
+                        ? "Imported (" + String.format("%04X", productCode) + ")"
+                        : jsonName;
+            }
+
+            Map<String, byte[]> extras = extrasFromJson(obj);
+            if (synthesized) {
+                extras.put("_import_placeholder", new byte[]{1});
+            }
+            byte[] uidBytes = uidBytes(uid);
+            if (uidBytes != null && !extras.containsKey("_uid")) {
+                extras.put("_uid", uidBytes);
             }
 
             SQLiteDatabase db = getWritableDatabase();
             SQLiteStatement stmt = db.compileStatement(
                     "INSERT INTO " + TABLE + " (" +
                     COL_SCAN_TIME + "," + COL_CARD_TYPE + "," + COL_PRODUCT_CODE + "," +
-                    COL_PRODUCT_NAME + "," + COL_RAW_XML + "," + COL_UID + "," + COL_OPERATOR +
-                    "," + COL_EXTRA + ") VALUES (?,?,?,?,?,?,?,?)");
-            long scanTime = obj.optLong("scanTime", System.currentTimeMillis());
-            stmt.bindLong(1, scanTime);
+                    COL_PRODUCT_NAME + "," + COL_LABEL + "," + COL_RAW_XML + "," + COL_UID + "," +
+                    COL_OPERATOR + "," + COL_EXTRA + ") VALUES (?,?,?,?,?,?,?,?,?)");
+            stmt.bindLong(1, obj.optLong("scanTime", System.currentTimeMillis()));
             stmt.bindString(2, type);
             stmt.bindLong(3, productCode);
-            String name = obj.optString("name", "");
-            if (name.isEmpty()) {
-                name = "Imported (" + String.format("%04X", productCode) + ")";
+            stmt.bindString(4, productName);
+            if (label == null || label.isEmpty()) {
+                stmt.bindNull(5);
+            } else {
+                stmt.bindString(5, label);
             }
-            stmt.bindString(4, name);
-            stmt.bindString(5, rawXml);
-            stmt.bindString(6, obj.optString("uid", ""));
-            stmt.bindLong(7, obj.optInt("operator", 0));
-            stmt.bindBlob(8, CardExtrasCodec.encode(extrasFromJson(obj)));
+            stmt.bindString(6, rawXml);
+            stmt.bindString(7, uid);
+            stmt.bindLong(8, operatorId != 0 ? operatorId : obj.optInt("operator", 0));
+            stmt.bindBlob(9, CardExtrasCodec.encode(extras));
             long id = stmt.executeInsert();
             stmt.close();
             return id;
         } catch (Exception e) {
             return -1;
         }
+    }
+
+    /** Builds a placeholder XML when an old export has no raw card data. */
+    private static String minimalXml(String type, org.json.JSONObject obj) {
+        StringBuilder xml = new StringBuilder();
+        String rootTag = type.equals("OCCASIONNELLE") ? "Mifare" : "Opus";
+        xml.append("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>");
+        xml.append("<").append(rootTag).append(">");
+        if (type.equals("OCCASIONNELLE")) {
+            org.json.JSONArray pages = obj.optJSONArray("pages");
+            if (pages != null) {
+                xml.append("<Pages>");
+                for (int i = 0; i < pages.length() && i < 16; i++) {
+                    xml.append("<List index=\"").append(i).append("\">")
+                            .append(pages.optString(i, "00000000")).append("</List>");
+                }
+                xml.append("</Pages>");
+            }
+        } else {
+            xml.append("<ID>0000000000000000000000000000000000000000000000000000000000000000</ID>");
+            xml.append("<Expiration>0000000000000000000000000000000000000000000000000000000000000000</Expiration>");
+        }
+        xml.append("</").append(rootTag).append(">");
+        return xml.toString();
+    }
+
+    /** Normalizes an exported {@code uid}/{@code uidHex}/{@code _uid} to TYPE:HEX. */
+    private static String serialFromJson(org.json.JSONObject obj, String type) {
+        String hex = obj.optString("uidHex", "");
+        if (hex.isEmpty()) hex = obj.optString("uid", "");
+        if (hex.isEmpty()) {
+            org.json.JSONObject atlas = obj.optJSONObject("atlas");
+            if (atlas != null) {
+                hex = atlas.optString("_uid", atlas.optString("uid", ""));
+            }
+        }
+        hex = hex.replace(":", "").replace(" ", "").trim().toUpperCase(java.util.Locale.US);
+        if (hex.isEmpty()) return "";
+        String prefix = (type == null || type.isEmpty()) ? "CARD" : type;
+        return prefix + ":" + hex;
+    }
+
+    private static byte[] uidBytes(String uid) {
+        if (uid == null || uid.isEmpty()) return null;
+        int colon = uid.indexOf(':');
+        String hex = colon >= 0 ? uid.substring(colon + 1) : uid;
+        return hexOrNull(hex);
+    }
+
+    /**
+     * Re-decodes every stored card with the current decoder, refreshing the
+     * product code/name, operator and serial while keeping the user's label.
+     *
+     * <p>Runs after an app update (see {@code CardHistoryActivity}). Rows whose
+     * stored name differs from the new decode are treated as user renames and
+     * moved to {@code label} the first time.
+     *
+     * @return number of rows processed
+     */
+    public int redecodeAll() {
+        SQLiteDatabase db = getWritableDatabase();
+        Cursor c = db.rawQuery(
+                "SELECT " + COL_ID + "," + COL_RAW_XML + "," + COL_PRODUCT_NAME + "," +
+                        COL_LABEL + "," + COL_UID + "," + COL_EXTRA + " FROM " + TABLE, null);
+        List<Object[]> rows = new ArrayList<>();
+        while (c.moveToNext()) {
+            rows.add(new Object[]{
+                    c.getLong(0), c.getString(1), c.getString(2), c.getString(3), c.getString(4),
+                    c.getBlob(5)
+            });
+        }
+        c.close();
+
+        int updated = 0;
+        db.beginTransaction();
+        try {
+            for (Object[] row : rows) {
+                long id = (Long) row[0];
+                String rawXml = (String) row[1];
+                String storedName = (String) row[2];
+                String label = (String) row[3];
+                String oldUid = (String) row[4];
+                if (rawXml == null || rawXml.isEmpty()) continue;
+                Map<String, byte[]> extras = CardExtrasCodec.decode((byte[]) row[5]);
+                if (extras.containsKey("_import_placeholder")) continue;
+
+                Card card;
+                try {
+                    card = Card.fromRawSerialize(rawXml);
+                } catch (Exception e) {
+                    card = null;
+                }
+                if (card == null) continue;
+
+                String decodedName = decodedProductName(card);
+                int productCode = decodedProductCode(card);
+                int operatorId = decodedOperatorId(card);
+                String uid = serialFor(card);
+                if (uid.isEmpty()) uid = oldUid;
+
+                String newLabel = label;
+                if ((label == null || label.isEmpty()) && isCustomName(storedName, decodedName)) {
+                    newLabel = storedName;
+                }
+
+                android.content.ContentValues values = new android.content.ContentValues();
+                values.put(COL_PRODUCT_CODE, productCode);
+                if (decodedName != null && !decodedName.isEmpty()) {
+                    values.put(COL_PRODUCT_NAME, decodedName);
+                }
+                values.put(COL_OPERATOR, operatorId);
+                if (uid != null && !uid.isEmpty()) {
+                    values.put(COL_UID, uid);
+                }
+                if (newLabel != null && !newLabel.isEmpty()) {
+                    values.put(COL_LABEL, newLabel);
+                }
+                db.update(TABLE, values, COL_ID + "=?", new String[]{String.valueOf(id)});
+                updated++;
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+        return updated;
+    }
+
+    private static String decodedProductName(Card card) {
+        if (card.getContract() != null && !card.getContract().isEmpty()) {
+            return card.getContract().get(0).getProductName();
+        }
+        return null;
+    }
+
+    private static int decodedProductCode(Card card) {
+        if (card.getContract() != null && !card.getContract().isEmpty()) {
+            return card.getContract().get(0).getProductLookupCode();
+        }
+        return card.getProductCode();
+    }
+
+    private static int decodedOperatorId(Card card) {
+        if (card.getContract() != null && !card.getContract().isEmpty()) {
+            return card.getContract().get(0).getOperatorId();
+        }
+        return 0;
+    }
+
+    /** True when a stored name is not the current decoder's product name. */
+    private static boolean isCustomName(String stored, String decoded) {
+        if (stored == null || stored.isEmpty()) return false;
+        if (stored.equals(decoded)) return false;
+        if (stored.equals("Unknown")) return false;
+        if (stored.startsWith("Imported (")) return false;
+        if (stored.startsWith("Code 0x")) return false;
+        return true;
     }
 
     /**
@@ -505,6 +694,7 @@ public class CardDatabase extends SQLiteOpenHelper {
         public String cardType;
         public int productCode;
         public String productName;
+        public String label;
         public String rawXml;
         public String uid;
         public int operatorId;
@@ -512,6 +702,9 @@ public class CardDatabase extends SQLiteOpenHelper {
         public Map<String, byte[]> extraData = new HashMap<>();
 
         public String getDisplayName() {
+            if (label != null && !label.isEmpty()) {
+                return label;
+            }
             if (productName != null && !productName.equals("Unknown")) {
                 return productName;
             }
