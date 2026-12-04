@@ -599,6 +599,10 @@ public class CardActivity extends AppCompatActivity {
         menu.add(0, 3, 0, "Copy JSON");
         menu.add(0, 4, 0, "Duplicate");
         menu.add(0, 5, 0, "Delete");
+        String uid = getIntent().getStringExtra("entryUid");
+        if (uid != null && !uid.isEmpty()) {
+            menu.add(0, 6, 0, "Timeline");
+        }
         return true;
     }
 
@@ -620,9 +624,24 @@ public class CardActivity extends AppCompatActivity {
             case 5: // Delete
                 deleteCardDialog();
                 return true;
+            case 6: // Timeline of this card
+                openTimeline();
+                return true;
             default:
                 return super.onOptionsItemSelected(item);
         }
+    }
+
+    private void openTimeline() {
+        String uid = getIntent().getStringExtra("entryUid");
+        if (uid == null || uid.isEmpty()) {
+            Toast.makeText(this, "No serial recorded for this card", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Intent intent = new Intent(this, CardTimelineActivity.class);
+        intent.putExtra(CardTimelineActivity.EXTRA_UID, uid);
+        intent.putExtra(CardTimelineActivity.EXTRA_NAME, getTitle().toString());
+        startActivity(intent);
     }
 
     private void renameCardDialog() {

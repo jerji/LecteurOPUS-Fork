@@ -37,6 +37,12 @@
             android:theme="@style/AppTheme" >
         </activity>
         <activity
+            android:name="ang3l.opus.decoder.CardTimelineActivity"
+            android:exported="false"
+            android:label="Card Timeline"
+            android:theme="@style/AppTheme" >
+        </activity>
+        <activity
             android:name="ang3l.opus.decoder.DataDumpActivity"
             android:exported="false"
             android:label="Card Data"
