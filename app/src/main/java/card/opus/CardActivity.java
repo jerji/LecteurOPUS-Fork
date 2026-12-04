@@ -455,7 +455,7 @@ public class CardActivity extends AppCompatActivity {
 
         for (int ci = 0; ci < m_Card.getContract().size(); ci++) {
             Contract c = m_Card.getContract().get(ci);
-            if (c.getProductCode() == 0) continue;
+            if (c.getProductLookupCode() == 0) continue;
 
             LinearLayout fareRow = new LinearLayout(this);
             fareRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -503,7 +503,7 @@ public class CardActivity extends AppCompatActivity {
             submitBtn.setMinimumWidth(0);
             submitBtn.setMinimumHeight(0);
             submitBtn.setBackgroundColor(0x00000000); // transparent
-            final int fCode = c.getProductCode();
+            final int fCode = c.getProductLookupCode();
             submitBtn.setOnClickListener(v -> {
                 final int fCodeLocal = fCode;
                 final boolean isKnown = !c.getProductName().startsWith("Unknown");

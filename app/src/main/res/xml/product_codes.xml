@@ -2002,6 +2002,7 @@
     <product code="0A4D" name="ZoneA 4month-a" source="server catalog id=309 confVersion=2056" />
     <product code="0A4E" name="ZoneA 1trip*" source="server catalog id=309 confVersion=2056" />
     <product code="0A4F" name="ZoneA 2trips*" source="server catalog id=309 confVersion=2056" />
+    <product code="0A50" operator="4" name="ZoneAB 1trip" source="corpus card-14; MIFARE page-5 product14 0x0A50" />
     <product code="0A50" name="ZoneAB 1trip*" source="server catalog id=309 confVersion=2056" />
     <product code="0A51" name="ZoneAB 2trips*" source="server catalog id=309 confVersion=2056" />
     <product code="0A52" name="ZoneA 3days-*" source="server catalog id=309 confVersion=2056" />
@@ -2269,14 +2270,4 @@
     <product code="0B5C" name="ZoneABCD 3 days" source="server catalog id=309 confVersion=2056" />
     <product code="0B5D" name="Zone ABCD-Monthly-O" source="server catalog id=309 confVersion=2056" />
     <product code="0B5E" name="ZoneABCD 10trips" source="server catalog id=309 confVersion=2056" />
-    <product code="300B" operator="20" name="Subscription" source="operator-scoped evidence" />
-    <product code="30DF" operator="20" name="Standard 1-trip" source="operator-scoped evidence" />
-    <product code="30F5" name="Single ticket variant" source="global evidence" />
-    <product code="3129" operator="20" name="Multi-trip product" source="operator-scoped evidence" />
-    <product code="3216" operator="8" name="STM Subscription" source="operator-scoped evidence" />
-    <product code="3217" operator="8" name="STM Standard" source="operator-scoped evidence" />
-    <product code="3294" operator="4" name="ZoneAB 1trip" source="corpus card-14; MIFARE page-5 operator 4" />
-
-    <!-- Explicitly unmapped: no title/zone/price evidence. -->
-    <unmapped code="3293" operator="4" reason="corpus card-00/06/09/10; 2-trip label not confirmed by a title source" />
 </products>

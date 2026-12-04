@@ -106,7 +106,7 @@ public class DataDumpActivity extends AppCompatActivity {
         if (first != null) {
             sb.append(first.getProductName())
                     .append("  ·  code 0x")
-                    .append(String.format(Locale.US, "%04X", card.getProductCode()))
+                    .append(String.format(Locale.US, "%04X", first.getProductLookupCode()))
                     .append('\n');
             sb.append("operator ").append(first.getProductOperatorId())
                     .append("  ·  tickets ").append(first.getNbTicket())

@@ -58,7 +58,7 @@ public class AtlasProductMapTest {
         assertEquals(AtlasProductMap.Source.OPERATOR, monthly.source);
         assertEquals("Monthly, All modes A", monthly.name);
 
-        AtlasProductMap.Lookup zoneAb = map.lookup(4, 0x3294);
+        AtlasProductMap.Lookup zoneAb = map.lookup(4, 0x0A50);
         assertEquals(AtlasProductMap.Source.OPERATOR, zoneAb.source);
         assertEquals("ZoneAB 1trip", zoneAb.name);
         assertEquals(4, zoneAb.operatorId);
@@ -76,23 +76,86 @@ public class AtlasProductMapTest {
         AtlasProductMap.Lookup legacy = map.lookup(4, 0x0A4B);
         assertEquals(AtlasProductMap.Source.GLOBAL, legacy.source);
         assertEquals("10 trips, All modes A", legacy.name);
-        // 3294 is strictly a MIFARE page-5 operator 4 product: no global entry.
-        assertEquals(AtlasProductMap.Source.UNKNOWN, map.lookup(0, 0x3294).source);
-        assertEquals(AtlasProductMap.Source.UNKNOWN, map.lookup(1, 0x3294).source);
+        // MIFARE uses the 14-bit NumeroProduit, not the legacy collapsed code.
+        // Card-14's legacy 0x3294 is product14 0x0A50 (2640).
+        AtlasProductMap.Lookup mifare = map.lookup(4, 0x0A50);
+        assertEquals(AtlasProductMap.Source.OPERATOR, mifare.source);
+        assertEquals("ZoneAB 1trip", mifare.name);
+        assertEquals("ZoneAB 1trip*", map.lookup(0, 0x0A50).name);
+        assertEquals(AtlasProductMap.Source.UNKNOWN, map.lookup(4, 0x3294).source);
     }
 
     @Test
-    public void explicitUnmappedCodesNeverGetAName() throws IOException {
+    public void mifareProduct14CodesResolveFromCatalog() throws IOException {
         AtlasProductMap map = AtlasProductMap.parseXml(read(productCodesXml()));
 
-        // 3293 is a real MIFARE code, but no title source names it.
-        AtlasProductMap.Lookup three293 = map.lookup(4, 0x3293);
-        assertEquals(AtlasProductMap.Source.UNKNOWN, three293.source);
-        assertNull(three293.name);
-        assertTrue(three293.detail.contains("explicitly unmapped"));
-        assertTrue(three293.detail.contains("3293"));
+        // MIFARE page 5 packs the real 14-bit NumeroProduit.  The server
+        // catalog is keyed by that 14-bit code, not by the legacy collapsed
+        // 16-bit page-5 code.
+        assertEquals("regular ticket", map.lookup(20, 892).name);
+        assertEquals("regular ticket", map.lookup(20, 893).name);
+        assertEquals("regular ticket", map.lookup(20, 894).name);
+        assertEquals("2 free bill 150", map.lookup(20, 1191).name);
+        assertEquals("One day pass", map.lookup(20, 45).name);
+        assertEquals("STM-2 trips-OC", map.lookup(8, 2142).name);
+        assertEquals("STM-Unlimit. evening", map.lookup(8, 2137).name);
 
-        assertEquals(1, map.unmappedCount());
+        // The legacy collapsed codes are not catalog keys.
+        assertNull(map.lookup(20, 0x30DF).name);
+        assertNull(map.lookup(20, 0x3129).name);
+        assertNull(map.lookup(20, 0x300B).name);
+        assertEquals(0, map.unmappedCount());
+    }
+
+    @Test
+    public void everyMifareFixtureProduct14Resolves() throws IOException {
+        AtlasProductMap map = AtlasProductMap.parseXml(read(productCodesXml()));
+        File dir = repoDir("work/release/lecteur-opus/mifare-fixtures/cards");
+        assertNotNull("mifare fixtures not found", dir);
+        File[] files = dir.listFiles((d, name) -> name.endsWith(".xml"));
+        assertNotNull(files);
+
+        int checked = 0;
+        for (File file : files) {
+            String xml = read(file);
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("<List index=\"5\">([0-9A-Fa-f]{8})</List>")
+                    .matcher(xml);
+            assertTrue("no page 5 in " + file.getName(), m.find());
+            int page5 = Integer.parseUnsignedInt(m.group(1), 16);
+            int product14 = (page5 >>> 14) & 0x3FFF;
+            int operator = (page5 >>> 6) & 0xFF;
+            int legacy16 = page5 >>> 16;
+
+            AtlasProductMap.Lookup lookup = map.lookup(operator, product14);
+            assertNotNull(file.getName() + " product14=0x"
+                    + Integer.toHexString(product14) + " must resolve",
+                    lookup.name);
+            // The legacy code is deliberately not a catalog key.
+            assertNull(file.getName() + " legacy 0x"
+                            + Integer.toHexString(legacy16)
+                            + " must not be the catalog key",
+                    map.lookup(operator, legacy16).name);
+            checked++;
+        }
+        assertEquals(19, checked);
+    }
+
+    @Test
+    public void mifareContractLooksUpProduct14NotLegacyCode() {
+        AtlasProductMap map = AtlasProductMap.parseXml(
+                "<products><product code=\"037D\" name=\"regular ticket\"/></products>");
+        Contract.setProductMap(map);
+        try {
+            // page 5 = 30DF4523 -> product14 0x037D (893), legacy 0x30DF.
+            Contract contract = new Contract(new byte[4], new byte[4],
+                    hex("30DF4523"), new byte[4], new byte[4], true);
+            assertEquals(893, contract.getProductNumber14());
+            assertEquals(893, contract.getProductLookupCode());
+            assertEquals("regular ticket", contract.getProductName());
+        } finally {
+            Contract.setProductMap(null);
+        }
     }
 
     @Test
@@ -207,6 +270,16 @@ public class AtlasProductMapTest {
         for (int depth = 0; depth < 8 && dir != null; depth++) {
             File candidate = new File(dir, path);
             if (candidate.isFile()) return candidate;
+            dir = dir.getParentFile();
+        }
+        return null;
+    }
+
+    private static File repoDir(String path) {
+        File dir = new File(System.getProperty("user.dir")).getAbsoluteFile();
+        for (int depth = 0; depth < 8 && dir != null; depth++) {
+            File candidate = new File(dir, path);
+            if (candidate.isDirectory()) return candidate;
             dir = dir.getParentFile();
         }
         return null;

@@ -79,6 +79,9 @@ public class CardDatabase extends SQLiteOpenHelper {
 
         if (card.getContract() != null && card.getContract().size() > 0) {
             Contract c = card.getContract().get(0);
+            // MIFARE history should show the real 14-bit product code, not
+            // the legacy collapsed page-5 code.  OPUS is unchanged.
+            productCode = c.getProductLookupCode();
             productName = c.getProductName();
             operatorId = c.getOperatorId();
         }

@@ -140,6 +140,21 @@ public class Contract implements Serializable {
     /** Real 14-bit {@code NumeroProduit}; -1 for OPUS records. */
     public int getProductNumber14() { return m_ProductNumber14; }
 
+    /**
+     * Code used for the product-name lookup.
+     *
+     * <p>OPUS stores the product directly as {@code ContractTariff} (the
+     * server catalog's {@code contractCode}).  MIFARE page 5 packs a 4-bit
+     * mask + the 14-bit {@code NumeroProduit} + an operator/seller byte; the
+     * legacy 16-bit code is {@code (mask << 12) | (product14 >> 2)} and is
+     * <b>not</b> a server-catalog key.  The catalog is keyed by the 14-bit
+     * product, so MIFARE must look up {@link #getProductNumber14()} while
+     * OPUS keeps using {@link #getProductCode()}.
+     */
+    public int getProductLookupCode() {
+        return m_ProductNumber14 >= 0 ? m_ProductNumber14 : productCode;
+    }
+
     /** Recovered 6/1/7 network/BitTest/seller split; -1 for OPUS. */
     public int getNetwork6() { return m_Network6; }
     public int getBitTest() { return m_BitTest; }
@@ -434,7 +449,7 @@ public class Contract implements Serializable {
 
         // For known single-trip products, cap ticket count at 1
         // Bit 31 of page 3 = 0 means trip available, 1 means used
-        if (getProductName(m_operatorId, this.productCode).toLowerCase().contains("1trip")) {
+        if (getProductName(m_operatorId, getProductLookupCode()).toLowerCase().contains("1trip")) {
             int bit31 = Utils.bytesToInt(page3, 31, 1);
             m_nbTicket = bit31 == 0 ? 1 : 0;
             m_Valid = m_nbTicket > 0;
@@ -654,19 +669,20 @@ public class Contract implements Serializable {
     /** Full lookup result with source / raw code / raw operator. */
     public AtlasProductMap.Lookup getProductLookup() {
         int op = getProductOperatorId();
+        int code = getProductLookupCode();
         if (productMap == null) {
             // Keep the view useful before loadProductCodes() is called.
-            return new AtlasProductMap.Lookup(productCode, op, null,
+            return new AtlasProductMap.Lookup(code, op, null,
                     AtlasProductMap.Source.UNKNOWN, "product map not loaded",
                     null, null, null, null, 0);
         }
-        return productMap.lookup(op, productCode);
+        return productMap.lookup(op, code);
     }
 
     public String getProductName() {
         AtlasProductMap.Lookup lookup = getProductLookup();
         return lookup.name != null ? lookup.name
-                : String.format("Unknown (code %04X)", productCode);
+                : String.format("Unknown (code %04X)", getProductLookupCode());
     }
 
     public static String getProductName(int operatorId, int code) {
