@@ -85,19 +85,28 @@ public class AtlasProductMapTest {
     public void explicitUnmappedCodesNeverGetAName() throws IOException {
         AtlasProductMap map = AtlasProductMap.parseXml(read(productCodesXml()));
 
-        AtlasProductMap.Lookup zeroA2C = map.lookup(1, 0x0A2C);
-        assertEquals(AtlasProductMap.Source.UNKNOWN, zeroA2C.source);
-        assertNull(zeroA2C.name);
-        assertTrue(zeroA2C.detail.contains("explicitly unmapped"));
-        assertTrue(zeroA2C.detail.contains("0A2C"));
-
+        // 3293 is a real MIFARE code, but no title source names it.
         AtlasProductMap.Lookup three293 = map.lookup(4, 0x3293);
         assertEquals(AtlasProductMap.Source.UNKNOWN, three293.source);
         assertNull(three293.name);
         assertTrue(three293.detail.contains("explicitly unmapped"));
         assertTrue(three293.detail.contains("3293"));
 
-        assertEquals(2, map.unmappedCount());
+        assertEquals(1, map.unmappedCount());
+    }
+
+    @Test
+    public void capturedServerCatalogCoversPreviouslyUnmappedOpusCode() throws IOException {
+        AtlasProductMap map = AtlasProductMap.parseXml(read(productCodesXml()));
+
+        // G6: the captured Chrono catalog maps 0A2C (contractCode 2604).
+        AtlasProductMap.Lookup zeroA2C = map.lookup(1, 0x0A2C);
+        assertEquals(AtlasProductMap.Source.GLOBAL, zeroA2C.source);
+        assertEquals("Zone A-Subscr.-O", zeroA2C.name);
+
+        // A spot check from the generated catalog.
+        assertEquals("Privilege fees", map.lookup(1, 0x0001).name);
+        assertTrue(map.mappedCount() >= 2200);
     }
 
     @Test
