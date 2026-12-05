@@ -433,11 +433,36 @@ public class CardTimelineActivity extends AppCompatActivity {
                 .setTitle("Card Diff")
                 .setView(scroll)
                 .setPositiveButton("OK", null)
+                .setNeutralButton("Details",
+                        (dialog, which) -> showDetails(olderCard, newerCard))
                 .setNegativeButton("Copy", (dialog, which) -> {
                     ClipboardManager clipboard =
                             (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
                     clipboard.setPrimaryClip(ClipData.newPlainText("card_diff", text));
                     Toast.makeText(this, "Diff copied", Toast.LENGTH_SHORT).show();
+                })
+                .show();
+    }
+
+    private void showDetails(Card older, Card newer) {
+        final String details = CardDiffDetails.build(older, newer);
+        TextView view = new TextView(this);
+        view.setText(details);
+        view.setTextSize(11);
+        view.setTypeface(android.graphics.Typeface.MONOSPACE);
+        view.setPadding(24, 16, 24, 16);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.addView(view);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Diagnostic Details")
+                .setView(scroll)
+                .setPositiveButton("OK", null)
+                .setNegativeButton("Copy", (dialog, which) -> {
+                    ClipboardManager clipboard =
+                            (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    clipboard.setPrimaryClip(ClipData.newPlainText("card_diff_details", details));
+                    Toast.makeText(this, "Details copied", Toast.LENGTH_SHORT).show();
                 })
                 .show();
     }
