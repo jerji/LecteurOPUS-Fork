@@ -1141,7 +1141,7 @@ public class CardDatabase extends SQLiteOpenHelper {
             String field = fields.next();
             String value = atlas.optString(field, null);
             if (value == null) continue;
-            String key = field.startsWith("_") ? field : "_" + field;
+            String key = AtlasRawKeys.importKey(field);
             if (isTextExtra(key)) {
                 extras.put(key, value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             } else {
@@ -1155,6 +1155,7 @@ public class CardDatabase extends SQLiteOpenHelper {
 
     private static boolean isTextExtra(String key) {
         switch (key) {
+            case "_apdu_log":
             case "_sv_get_sw":
             case "_sv_get_mode":
             case "_card_tech":

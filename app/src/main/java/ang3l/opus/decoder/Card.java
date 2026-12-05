@@ -394,7 +394,7 @@ public class Card implements Serializable {
         boolean firstExtra = true;
         String[] atlasKeys = {"_uid", "_icc", "_aid", "_atr_hist", "_ats_hi",
                 "_sv_get", "_sv_get_sw", "_sv_get_mode", "_sv_get_raw",
-                "_card_tech", "_tech", "_tag_description", "_read_rule_read",
+                "_apdu_log", "_card_tech", "_tech", "_tag_description", "_read_rule_read",
                 "_environment", "_bcl", "_enum_summary", "_enum_report",
                 "_enum_files", "_enum_mode", "_enum_discovery", "_enum_probes",
                 "_found_files", "_version", "_page3_ticket_bitmap"};
@@ -405,6 +405,7 @@ public class Card implements Serializable {
             firstExtra = false;
             String field = key.substring(1); // drop leading underscore
             boolean text = "_sv_get_sw".equals(key) || "_sv_get_mode".equals(key)
+                    || "_apdu_log".equals(key)
                     || "_card_tech".equals(key) || "_tech".equals(key)
                     || "_tag_description".equals(key) || "_read_rule_read".equals(key)
                     || "_enum_summary".equals(key) || "_enum_report".equals(key)
@@ -413,6 +414,31 @@ public class Card implements Serializable {
                     || "_enum_probes".equals(key) || "_found_files".equals(key)
                     || "_page3_ticket_bitmap".equals(key);
             if (text) {
+                json.append("\"").append(field).append("\":\"")
+                        .append(escapeJson(new String(value,
+                                java.nio.charset.StandardCharsets.UTF_8)))
+                        .append("\"");
+            } else {
+                json.append("\"").append(field).append("\":\"")
+                        .append(AtlasCatalog.hex(value)).append("\"");
+            }
+        }
+        // Raw per-file records and FCI bytes are not in the fixed list above;
+        // export them too so deep-scan data survives export/import.
+        java.util.List<String> rawKeys = new java.util.ArrayList<>();
+        for (String key : m_ExtraData.keySet()) {
+            if (AtlasRawKeys.isRawKey(key) && !isInAtlasKeys(key, atlasKeys)) {
+                rawKeys.add(key);
+            }
+        }
+        java.util.Collections.sort(rawKeys);
+        for (String key : rawKeys) {
+            byte[] value = m_ExtraData.get(key);
+            if (value == null) continue;
+            if (!firstExtra) json.append(",");
+            firstExtra = false;
+            String field = key.startsWith("_") ? key.substring(1) : key;
+            if (AtlasRawKeys.isTextKey(key)) {
                 json.append("\"").append(field).append("\":\"")
                         .append(escapeJson(new String(value,
                                 java.nio.charset.StandardCharsets.UTF_8)))
@@ -431,6 +457,13 @@ public class Card implements Serializable {
         }
         json.append("}");
         return json.toString();
+    }
+
+    private static boolean isInAtlasKeys(String key, String[] atlasKeys) {
+        for (String candidate : atlasKeys) {
+            if (candidate.equals(key)) return true;
+        }
+        return false;
     }
 
     private String productLookupReportJson() {
