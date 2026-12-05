@@ -413,6 +413,24 @@ public class CardDatabase extends SQLiteOpenHelper {
         return cards;
     }
 
+    /** One stored read, with folder/tag display fields. */
+    public CardEntry getCard(long id) {
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT s.*, f.name AS folder_name,"
+                        + " (SELECT group_concat(t.name, ', ') FROM " + TABLE_CARD_TAGS + " ct"
+                        + "   JOIN " + TABLE_TAGS + " t ON t.id = ct.tag_id"
+                        + "   WHERE ct.uid = s." + COL_UID + ") AS tag_names,"
+                        + " 1 AS scan_count, s." + COL_SCAN_TIME + " AS last_seen"
+                        + " FROM " + TABLE + " s LEFT JOIN " + TABLE_FOLDERS
+                        + " f ON f.id = s." + COL_FOLDER_ID
+                        + " WHERE s." + COL_ID + "=?",
+                new String[]{String.valueOf(id)});
+        CardEntry entry = null;
+        if (c.moveToFirst()) entry = readEntry(c);
+        c.close();
+        return entry;
+    }
+
     private static CardEntry readEntry(Cursor c) {
         CardEntry entry = new CardEntry();
         entry.id = c.getLong(c.getColumnIndexOrThrow(COL_ID));

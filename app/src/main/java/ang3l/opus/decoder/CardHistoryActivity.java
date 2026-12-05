@@ -995,13 +995,18 @@ public class CardHistoryActivity extends AppCompatActivity {
     private void importAsync(String json, String source) {
         Toast.makeText(this, "Importing…", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
-            int imported = importAll(json);
+            List<Long> ids = importAll(json);
             runOnUiThread(() -> {
-                if (imported > 0) {
+                if (!ids.isEmpty()) {
+                    int imported = ids.size();
                     String suffix = source.isEmpty() ? "" : " from " + source;
                     Toast.makeText(this, imported + " card" + (imported != 1 ? "s" : "")
                             + " imported" + suffix + "!", Toast.LENGTH_SHORT).show();
                     refreshList();
+                    if (ids.size() == 1) {
+                        CardDatabase.CardEntry entry = db.getCard(ids.get(0));
+                        if (entry != null) openCard(entry);
+                    }
                 } else {
                     Toast.makeText(this, "Invalid JSON format", Toast.LENGTH_SHORT).show();
                 }
@@ -1009,8 +1014,8 @@ public class CardHistoryActivity extends AppCompatActivity {
         }, "card-import").start();
     }
 
-    private int importAll(String json) {
-        int count = 0;
+    private List<Long> importAll(String json) {
+        List<Long> ids = new ArrayList<>();
         try {
             json = json.trim();
             if (json.startsWith("[")) {
@@ -1018,16 +1023,18 @@ public class CardHistoryActivity extends AppCompatActivity {
                 org.json.JSONArray arr = new org.json.JSONArray(json);
                 for (int i = 0; i < arr.length(); i++) {
                     String cardJson = arr.getJSONObject(i).toString();
-                    if (db.importFromJson(cardJson) >= 0) count++;
+                    long id = db.importFromJson(cardJson);
+                    if (id >= 0) ids.add(id);
                 }
             } else {
                 // Single JSON object
-                if (db.importFromJson(json) >= 0) count = 1;
+                long id = db.importFromJson(json);
+                if (id >= 0) ids.add(id);
             }
         } catch (Exception e) {
             FileLog.e(TAG, "importAll error: " + e.getMessage());
         }
-        return count;
+        return ids;
     }
 
     private void showExportAllDialog() {
