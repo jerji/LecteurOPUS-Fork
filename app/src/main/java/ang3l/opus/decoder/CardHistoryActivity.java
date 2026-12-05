@@ -188,6 +188,11 @@ public class CardHistoryActivity extends AppCompatActivity {
 
         refreshList();
 
+        // Accept a card JSON shared by another app (e.g. the HCE app).
+        if (savedInstanceState == null) {
+            handleImportIntent(getIntent());
+        }
+
         // Debug-only hook so an export can be imported from a script:
         // am start ... --es importPath /data/user/0/<pkg>/files/export.json
         // Run once only: a rotation must not re-import the same file.
@@ -278,6 +283,47 @@ public class CardHistoryActivity extends AppCompatActivity {
         outState.putLong("tagFilter", tagFilter);
         if (searchInput != null) {
             outState.putString("search", searchInput.getText().toString());
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleImportIntent(intent);
+    }
+
+    /** Imports card JSON shared by another app via ACTION_SEND / ACTION_VIEW. */
+    private void handleImportIntent(Intent intent) {
+        if (intent == null) return;
+        String json = intent.getStringExtra(Intent.EXTRA_TEXT);
+        if (json == null || json.trim().isEmpty()) {
+            Uri uri = intent.getData();
+            if (uri == null) {
+                uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            }
+            if (uri != null) json = readText(uri);
+        }
+        if (json != null && !json.trim().isEmpty()) {
+            importAsync(json.trim(), "intent");
+        }
+        // Consume so a rotation or a later resume cannot import it again.
+        intent.removeExtra(Intent.EXTRA_TEXT);
+        intent.removeExtra(Intent.EXTRA_STREAM);
+        intent.setData(null);
+    }
+
+    private String readText(Uri uri) {
+        try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) return null;
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = in.read(buffer)) > 0) out.write(buffer, 0, read);
+            return new String(out.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            FileLog.e(TAG, "readText failed: " + e.getMessage(), e);
+            return null;
         }
     }
 
