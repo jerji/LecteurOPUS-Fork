@@ -163,6 +163,9 @@ public class CardTimelineActivity extends AppCompatActivity {
         popup.getMenu().add(0, 5, 0, "Move to folder");
         popup.getMenu().add(0, 6, 0, "Tags…");
         popup.getMenu().add(0, 7, 0, "Delete…");
+        if (scans.size() > 1) {
+            popup.getMenu().add(0, 8, 0, "Compare with…");
+        }
         popup.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
                 case 1: showRenameDialog(position); return true;
@@ -172,6 +175,7 @@ public class CardTimelineActivity extends AppCompatActivity {
                 case 5: showMoveDialog(position); return true;
                 case 6: showTagsDialog(); return true;
                 case 7: showDeleteDialog(position); return true;
+                case 8: showCompareDialog(position); return true;
             }
             return false;
         });
@@ -360,6 +364,88 @@ public class CardTimelineActivity extends AppCompatActivity {
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
+    }
+
+    private void showCompareDialog(int position) {
+        if (scans.size() < 2) {
+            Toast.makeText(this, "No other reads to compare", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        List<Integer> indexes = new ArrayList<>();
+        String[] labels = new String[scans.size() - 1];
+        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US);
+        int index = 0;
+        for (int i = 0; i < scans.size(); i++) {
+            if (i == position) continue;
+            CardDatabase.CardEntry entry = scans.get(i);
+            String prefix = i == 0
+                    ? "Latest · "
+                    : "Read " + (scans.size() - i) + " · ";
+            String product = entry.productSummary;
+            if (product == null || product.isEmpty()) product = entry.productName;
+            labels[index++] = prefix + sdf.format(new Date(entry.scanTime))
+                    + (product == null || product.isEmpty() ? "" : " · " + product);
+            indexes.add(i);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Compare with…")
+                .setItems(labels, (dialog, which) -> showDiff(position, indexes.get(which)))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showDiff(int positionA, int positionB) {
+        CardDatabase.CardEntry a = scans.get(positionA);
+        CardDatabase.CardEntry b = scans.get(positionB);
+        CardDatabase.CardEntry older = a.scanTime <= b.scanTime ? a : b;
+        CardDatabase.CardEntry newer = older == a ? b : a;
+        Card cardA = cards.get(positionA);
+        Card cardB = cards.get(positionB);
+        Card olderCard = older == a ? cardA : cardB;
+        Card newerCard = older == a ? cardB : cardA;
+
+        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US);
+        StringBuilder report = new StringBuilder();
+        report.append(older.getDisplayName()).append("  →  ")
+                .append(newer.getDisplayName()).append("\n");
+        report.append(sdf.format(new Date(older.scanTime)))
+                .append("  →  ")
+                .append(sdf.format(new Date(newer.scanTime))).append("\n");
+        if (older.uid != null && !older.uid.isEmpty() && older.uid.equals(newer.uid)) {
+            report.append("Same card · ").append(serialOf(newer.uid));
+        } else {
+            report.append("Different cards");
+        }
+        report.append("\n\n");
+        for (String change : CardDiff.between(olderCard, newerCard)) {
+            report.append("• ").append(change).append("\n");
+        }
+
+        final String text = report.toString();
+        TextView view = new TextView(this);
+        view.setText(text);
+        view.setTextSize(13);
+        view.setPadding(24, 16, 24, 16);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.addView(view);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Card Diff")
+                .setView(scroll)
+                .setPositiveButton("OK", null)
+                .setNegativeButton("Copy", (dialog, which) -> {
+                    ClipboardManager clipboard =
+                            (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    clipboard.setPrimaryClip(ClipData.newPlainText("card_diff", text));
+                    Toast.makeText(this, "Diff copied", Toast.LENGTH_SHORT).show();
+                })
+                .show();
+    }
+
+    private static String serialOf(String uid) {
+        if (uid == null) return "";
+        int colon = uid.indexOf(':');
+        return colon >= 0 ? uid.substring(colon + 1) : uid;
     }
 
     private org.json.JSONObject jsonFor(int position) {
