@@ -10,8 +10,8 @@ android {
         // Google Play requires API 36+. Edge-to-edge (enforced from API 35) is
         // handled by Utils.applySystemBarInsets() in each activity.
         targetSdk 36
-        versionCode 22
-        versionName "1.9.1"
+        versionCode 23
+        versionName "1.9.2"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures {
