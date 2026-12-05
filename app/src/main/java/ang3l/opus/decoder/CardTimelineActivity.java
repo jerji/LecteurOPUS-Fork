@@ -72,7 +72,6 @@ public class CardTimelineActivity extends AppCompatActivity {
 
         adapter = new TimelineAdapter();
         list.setAdapter(adapter);
-        list.setOnItemClickListener((parent, view, position, id) -> openScan(position));
         loadTimeline();
     }
 
@@ -453,6 +452,7 @@ public class CardTimelineActivity extends AppCompatActivity {
             }
             diffText.setText(diff.toString());
 
+            view.setOnClickListener(v -> openScan(position));
             menuIcon.setOnClickListener(v -> showReadMenu(position, v));
             view.setOnLongClickListener(v -> {
                 showReadMenu(position, v);
