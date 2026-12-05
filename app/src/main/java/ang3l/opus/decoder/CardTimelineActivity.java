@@ -73,7 +73,7 @@ public class CardTimelineActivity extends AppCompatActivity {
 
         SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US);
         StringBuilder metaText = new StringBuilder();
-        metaText.append(scans.size()).append(" scan").append(scans.size() != 1 ? "s" : "");
+        metaText.append(scans.size()).append(" read").append(scans.size() != 1 ? "s" : "");
         if (latest.uid != null && !latest.uid.isEmpty()) {
             int colon = latest.uid.indexOf(':');
             metaText.append(" · ").append(colon >= 0 ? latest.uid.substring(colon + 1) : latest.uid);
@@ -84,7 +84,8 @@ public class CardTimelineActivity extends AppCompatActivity {
         metaText.append("\n")
                 .append(sdf.format(new Date(scans.get(scans.size() - 1).scanTime)))
                 .append(" → ")
-                .append(sdf.format(new Date(latest.scanTime)));
+                .append(sdf.format(new Date(latest.scanTime)))
+                .append("\nTap a read to open it");
         meta.setText(metaText.toString());
 
         list.setAdapter(new TimelineAdapter());
@@ -129,7 +130,10 @@ public class CardTimelineActivity extends AppCompatActivity {
             TextView productText = view.findViewById(R.id.scanProduct);
             TextView diffText = view.findViewById(R.id.scanDiff);
 
-            timeText.setText(time.format(new Date(entry.scanTime)));
+            String prefix = position == 0
+                    ? "Latest · "
+                    : "Read " + (scans.size() - position) + " · ";
+            timeText.setText(prefix + time.format(new Date(entry.scanTime)));
             String product = entry.productSummary;
             if (product == null || product.isEmpty()) product = entry.productName;
             if (product == null || product.isEmpty()) product = entry.cardType;

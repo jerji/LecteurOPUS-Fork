@@ -178,7 +178,12 @@ public class CardHistoryActivity extends AppCompatActivity {
 
         cardList.setOnItemClickListener((parent, view, position, id) -> {
             CardDatabase.CardEntry entry = (CardDatabase.CardEntry) adapter.getItem(position);
-            openCard(entry);
+            if (groupByUid && entry.uid != null && !entry.uid.isEmpty()) {
+                // A grouped row represents the card; let the user pick a read.
+                openTimeline(entry);
+            } else {
+                openCard(entry);
+            }
         });
 
         refreshList();
@@ -308,9 +313,9 @@ public class CardHistoryActivity extends AppCompatActivity {
         if (groupByUid) {
             int scans = adapter == null ? 0 : adapter.totalScans();
             cardCount.setText(count + more + " card" + (count != 1 ? "s" : "")
-                    + " · " + scans + more + " scan" + (scans != 1 ? "s" : ""));
+                    + " · " + scans + more + " read" + (scans != 1 ? "s" : ""));
         } else {
-            cardCount.setText(count + more + " scan" + (count != 1 ? "s" : ""));
+            cardCount.setText(count + more + " read" + (count != 1 ? "s" : ""));
         }
     }
 
@@ -1126,10 +1131,14 @@ public class CardHistoryActivity extends AppCompatActivity {
             if (entry.tagNames != null && !entry.tagNames.isEmpty()) {
                 sb.append(" · ").append(entry.tagNames);
             }
-            if (groupByUid && entry.scanCount > 1) {
-                sb.append(" · ").append(entry.scanCount).append(" scans");
+            if (groupByUid) {
+                sb.append(" · ").append(entry.scanCount)
+                        .append(entry.scanCount == 1 ? " read" : " reads")
+                        .append(" · latest ");
+            } else {
+                sb.append(" · ");
             }
-            sb.append(" · ").append(sdf.format(new Date(entry.scanTime)));
+            sb.append(sdf.format(new Date(entry.scanTime)));
             if (entry.uid != null && !entry.uid.isEmpty()) {
                 sb.append(" · ").append(shortSerial(entry.uid));
             } else if (entry.operatorId != 0) {
@@ -1156,7 +1165,7 @@ public class CardHistoryActivity extends AppCompatActivity {
         popup.getMenu().add(0, 6, 0, "Compare");
         popup.getMenu().add(0, 8, 0, "Move to folder");
         if (entry.uid != null && !entry.uid.isEmpty()) {
-            popup.getMenu().add(0, 7, 0, "Timeline (" + entry.scanCount + " scans)");
+            popup.getMenu().add(0, 7, 0, "Timeline (" + entry.scanCount + " reads)");
             popup.getMenu().add(0, 9, 0, "Tags…");
         }
 
