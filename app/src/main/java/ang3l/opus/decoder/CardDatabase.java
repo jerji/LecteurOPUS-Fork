@@ -916,6 +916,7 @@ public class CardDatabase extends SQLiteOpenHelper {
             }
             return id;
         } catch (Exception e) {
+            FileLog.e("CardDatabase", "importFromJson failed: " + e, e);
             return -1;
         }
     }

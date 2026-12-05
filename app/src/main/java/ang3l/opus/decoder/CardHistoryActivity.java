@@ -182,6 +182,31 @@ public class CardHistoryActivity extends AppCompatActivity {
         });
 
         refreshList();
+
+        // Debug-only hook so an export can be imported from a script:
+        // am start ... --es importPath /data/user/0/<pkg>/files/export.json
+        // Run once only: a rotation must not re-import the same file.
+        if (savedInstanceState == null && BuildConfig.DEBUG) {
+            String importPath = getIntent().getStringExtra("importPath");
+            if (importPath != null && !importPath.isEmpty()) {
+                getIntent().removeExtra("importPath");
+                try {
+                    java.io.File file = new java.io.File(importPath);
+                    byte[] data = new byte[(int) file.length()];
+                    try (java.io.FileInputStream in = new java.io.FileInputStream(file)) {
+                        int offset = 0;
+                        while (offset < data.length) {
+                            int read = in.read(data, offset, data.length - offset);
+                            if (read < 0) break;
+                            offset += read;
+                        }
+                    }
+                    importAsync(new String(data, java.nio.charset.StandardCharsets.UTF_8), "file");
+                } catch (Exception e) {
+                    FileLog.e(TAG, "debug import failed: " + e.getMessage(), e);
+                }
+            }
+        }
     }
 
     @Override
